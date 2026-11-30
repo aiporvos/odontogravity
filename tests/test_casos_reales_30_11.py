@@ -310,3 +310,9 @@ def test_precio_contestado_por_la_ia_deja_caso_en_la_bandeja(db, monkeypatch):
     casos = pendientes(db)
     assert len(casos) == 1 and casos[0].motivo == MotivoDerivacion.dato_faltante
     assert "precio de los arreglos" in casos[0].resumen
+
+
+def test_tomar_un_caso_sin_conversacion_igual_calla_al_bot(db, panel):
+    caso = crear_derivacion(db, "5492605550888@s.whatsapp.net", MotivoDerivacion.otro, "Mandó una foto")
+    r = panel.post(f"/api/clinic/derivaciones/{caso.id}/tomar", json={})
+    assert r.status_code == 200 and r.json()["bot_pausado_hasta"]

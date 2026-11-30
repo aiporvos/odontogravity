@@ -24,6 +24,10 @@ Router.register('derivaciones', async (container) => {
         <div class="page-header">
             <h1>Necesita atención</h1>
             <div class="page-header-actions" style="display:flex;gap:1rem;align-items:center;">
+                <label style="font-size:.85rem;color:var(--slate-500);display:flex;align-items:center;gap:.4rem;">
+                    "Abrir chat" usa:
+                    <select id="modo-chat" class="form-control" style="width:auto;padding:.25rem .5rem;font-size:.85rem;"></select>
+                </label>
                 <button class="btn btn-sm btn-secondary" id="btn-avisos">🔔 Activar avisos</button>
                 <label style="font-size:.85rem;color:var(--slate-500);display:flex;align-items:center;gap:.4rem;">
                     <input type="checkbox" id="ver-resueltas"> Ver también las resueltas
@@ -36,6 +40,9 @@ Router.register('derivaciones', async (container) => {
                 respondés <b>por el mismo WhatsApp</b>. Tocá <b>Abrir chat</b>, contestale desde
                 WhatsApp Web (el asistente se calla solo en ese chat) y al terminar tocá
                 <b>Listo</b>: el asistente vuelve a atender ese número.
+                <br>💡 Con WhatsApp Web ya abierto, dejá <b>Copiar el número</b>: no abre otra sesión,
+                solo pegás el número en el buscador. Si en esta computadora está la <b>app de WhatsApp</b>,
+                elegila y el chat se abre directo.
             </p>
             <div id="derivaciones-tabla"><div class="loading-page"><div class="spinner"></div></div></div>
         </div>`;
@@ -43,6 +50,11 @@ Router.register('derivaciones', async (container) => {
     document.getElementById('ver-resueltas').addEventListener('change', (e) => {
         DerivacionesPage.cargar(e.target.checked);
     });
+    const selModo = document.getElementById('modo-chat');
+    selModo.innerHTML = Object.entries(DerivacionesPage.MODOS_CHAT)
+        .map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+    selModo.value = DerivacionesPage.modoChat();
+    selModo.addEventListener('change', () => localStorage.setItem('silprodent-modo-chat', selModo.value));
     const btnAvisos = document.getElementById('btn-avisos');
     DerivacionesPage.pintarBotonAvisos(btnAvisos);
     btnAvisos.addEventListener('click', async () => {
@@ -108,7 +120,7 @@ const DerivacionesPage = {
                     {titulo: '', orden: false, valor: () => '',
                      html: d => d.estado === 'resuelta' ? '' : `
                         <div style="display:flex;flex-direction:column;gap:.3rem;">
-                            ${d.telefono ? `<a class="btn btn-sm btn-primary" href="${this.linkChat(d.telefono)}" target="whatsapp" rel="noopener" onclick="DerivacionesPage.tomar('${d.id}', true)">Abrir chat</a>` : ''}
+                            ${d.telefono ? `<button class="btn btn-sm btn-primary" onclick="DerivacionesPage.abrirChat('${d.id}', '${UI.escape(d.telefono)}')">Abrir chat</button>` : ''}
                             ${d.bot_pausado_hasta ? '' : `<button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.tomar('${d.id}')">Callar asistente</button>`}
                             <button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.resolver('${d.id}')">Listo ✓</button>
                         </div>`},
@@ -125,6 +137,50 @@ const DerivacionesPage = {
         if (document.getElementById('derivaciones-tabla')) {
             this.cargar(document.getElementById('ver-resueltas')?.checked || false);
         }
+    },
+
+    // Cómo se abre el chat (pedido de Claudio 30/11: "que no abra siempre una
+    // sesión nueva"). Ninguna página puede manejar una pestaña de WhatsApp Web
+    // ya abierta: WhatsApp corta el vínculo con quien la abrió
+    // (Cross-Origin-Opener-Policy) y no se deja embeber. Probado: con nombre
+    // de ventana fijo igual abre otra. Por eso se elige el modo y se recuerda
+    // en esta computadora:
+    //   app   → whatsapp://send: la app de escritorio, ya abierta, va directo al chat
+    //   copiar→ copia el número; se pega en el buscador de la pestaña de WhatsApp Web
+    //   web   → web.whatsapp.com en una pestaña nueva (pide "Usar aquí")
+    MODOS_CHAT: {
+        app: 'App de WhatsApp (escritorio)',
+        copiar: 'Copiar el número (WhatsApp Web ya abierto)',
+        web: 'WhatsApp Web en pestaña nueva',
+    },
+
+    modoChat() {
+        const m = localStorage.getItem('silprodent-modo-chat');
+        return this.MODOS_CHAT[m] ? m : 'copiar';
+    },
+
+    async copiar(texto) {
+        try {
+            await navigator.clipboard.writeText(texto);
+            return true;
+        } catch (e) {
+            // Sin permiso de portapapeles: se muestra para copiar a mano.
+            window.prompt('Copiá el número:', texto);
+            return false;
+        }
+    },
+
+    async abrirChat(id, tel) {
+        const modo = this.modoChat();
+        const numero = String(tel).replace(/\D/g, '');
+        if (modo === 'app') {
+            window.location.href = `whatsapp://send?phone=${numero}`;
+        } else if (modo === 'web') {
+            window.open(this.linkChat(numero), '_blank');
+        } else if (await this.copiar('+' + numero)) {
+            UI.toast(`Número +${numero} copiado: pasá a WhatsApp Web, tocá 🔍 Buscar y pegalo (Ctrl+V)`, 'success');
+        }
+        this.tomar(id, true);
     },
 
     // Abrir el chat = tomarlo: el asistente se calla ahí para no pisarse.

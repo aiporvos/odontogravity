@@ -312,9 +312,11 @@ def tomar_derivacion(derivacion_id: UUID, datos: dict = Body(default={}),
     (o vence solo, igual que cuando ella escribe desde WhatsApp)."""
     from datetime import timedelta
     from backend.services.config import get_config
-    _d, sesion = _sesion_de_derivacion(db, derivacion_id)
+    d, sesion = _sesion_de_derivacion(db, derivacion_id)
     if not sesion:
-        raise HTTPException(404, "Ese chat todavía no tiene conversación con el bot")
+        # Sin conversación guardada todavía: se crea para poder callar al bot.
+        from backend.routers.whatsapp_router import get_or_create_session
+        sesion = get_or_create_session(db, d.remote_jid)
     try:
         minutos = max(1, int((get_config("MINUTOS_PAUSA_HUMANA", "480") or "480").strip()))
     except (TypeError, ValueError):
