@@ -276,7 +276,7 @@ def confirmacion_turno_agendada() -> str | None:
 
 def set_opciones_ofrecidas(opciones, siempre: bool = False,
                            titulo: str | None = None, boton: str | None = None,
-                           tipo: str = "lista"):
+                           tipo: str = "lista", descripciones: list[str] | None = None):
     """Publica opciones para que el webhook las mande como lista tocable.
 
     `siempre=True` fuerza el envio aunque el texto del modelo no las nombre. Es
@@ -294,6 +294,8 @@ def set_opciones_ofrecidas(opciones, siempre: bool = False,
             # nada; "lista" abre un menu. Para una eleccion binaria los botones
             # son un toque contra tres.
             "tipo": tipo,
+            # Texto chico debajo de cada fila de la lista ("Mié 2/12 · Dr. ...").
+            "descripciones": list(descripciones) if descripciones else None,
         } if opciones else None
     )
 
@@ -566,9 +568,21 @@ def reprogramar_turno(appointment_id: str, new_datetime: str, dni: str = "") -> 
 _NO_APARECE = (
     "\n\n🚫 NO le digas que no tiene turnos ni que nunca los tuvo: puede tenerlos "
     "en una ficha que el sistema no puede vincular a este número. "
-    "Decile que NO LO ENCONTRÁS EN ESTA AGENDA y llamá a "
-    "`indicar_llamar_consultorio` con un motivo breve."
+    "Decile que NO LO ENCONTRÁS EN ESTA AGENDA (seguramente lo anotó la secretaria) "
+    "y llamá a `pasar_a_secretaria` con motivo identidad y el día/hora que dijo."
 )
+
+
+# Frase fija: el webhook la busca en la respuesta para dejar el caso en la
+# bandeja aunque el texto lo haya armado el guion y no la herramienta.
+FRASE_PASO_SECRETARIA = "le paso tu consulta a la secretaria"
+
+
+def texto_paso_secretaria(antes: str = "") -> str:
+    """Lo que lee el paciente cuando el bot no puede resolver solo."""
+    base = (f"Para no hacerte esperar de más, {FRASE_PASO_SECRETARIA} y te responde "
+            "por este mismo chat apenas pueda 🙏 No hace falta que repitas lo que ya me contaste.")
+    return f"{antes.rstrip()} {base}" if antes else base[0].upper() + base[1:]
 
 
 def telefono_consultorio() -> str:
@@ -824,7 +838,7 @@ def consultar_disponibilidad(
                 f"No hay turnos disponibles en {location} en las próximas semanas. "
                 f"Decíselo al paciente con claridad. "
                 f"🚫 NO ofrezcas dejar datos, que lo contacten ni que lo anotes en "
-                f"ninguna bandeja. Sin turnos NO es motivo para indicar_llamar_consultorio: "
+                f"ninguna bandeja. Sin turnos NO es motivo para pasar_a_secretaria: "
                 f"eso es algo que sí resolviste (no hay lugar)."
             )
 
@@ -1612,30 +1626,51 @@ def resumen_estado(estado: dict) -> str:
     return f"YA SABÉS TODO: {ya}. Podés agendar."
 
 
-def indicar_llamar_consultorio(motivo: str, resumen: str = "") -> str:
-    """Indica al modelo que ofrezca llamar: no hay bandeja ni promesa de contacto.
+def pasar_a_secretaria(motivo: str = "otro", resumen: str = "") -> str:
+    """Deja el caso en la bandeja "Necesita atención" del panel.
 
-    Solo para lo que el bot NO puede resolver (clínico, precios, identidad
-    imposible, pedido explícito de persona). Turnos, disponibilidad y
-    cancelaciones NO pasan por acá.
+    30/11/2026: el único teléfono del consultorio es el mismo WhatsApp del bot,
+    así que "llamá al 2604-590071" mandaba al paciente al mismo chat (o a una
+    llamada que nadie atiende: "me salta que está apagado"). Ahora la salida es
+    la secretaria, que contesta por este mismo chat desde WhatsApp Web.
+
+    La fila se crea ACÁ (el teléfono viene de la conversación actual). El
+    webhook, al ver la frase en la respuesta, también la asegura: si esta
+    llamada falló, igual queda registrada.
     """
-    tel = telefono_consultorio()
     detalle = (resumen or motivo or "").strip()
+    ok = False
+    try:
+        r = httpx.post(
+            f"{API_BASE}/api/bot/derivar",
+            json={"motivo": motivo or "otro", "resumen": detalle[:2000] or "Consulta sin resumen",
+                  "requester_phone": _current_requester_phone()},
+            headers=HEADERS, timeout=15,
+        )
+        ok = r.status_code == 200
+    except Exception:
+        ok = False
     return (
-        f"✅ Indicá llamar. Decile al paciente, en una o dos frases, que para "
-        f"esto necesita hablar por teléfono con el consultorio al *{tel}*. "
-        f"🚫 PROHIBIDO decir que dejaste la consulta anotada, que recepción lo "
-        f"va a contactar o que lo van a llamar. No hay bandeja: solo el teléfono. "
+        ("✅ " if ok else "") +
+        f"Caso pasado a la secretaria. Decile al paciente, en una o dos frases y con calidez, "
+        f"que {FRASE_PASO_SECRETARIA} y que le responde por este mismo chat apenas pueda. "
+        f"Si ya te dio datos (día, nombre, qué necesita), aclarale que no hace falta repetirlos. "
+        f"🚫 PROHIBIDO darle un teléfono para llamar o decirle que llame: el único número es este chat. "
         f"Motivo interno (no se lo leas): {detalle[:200]}"
     )
 
 
-# Alias: flujos viejos / tests que todavía nombran la tool anterior.
-def derivar_a_recepcion(motivo: str, resumen: str, datos_aportados: str = "") -> str:
-    return indicar_llamar_consultorio(motivo, resumen or datos_aportados or "")
+# Alias: el prompt y los tests viejos nombran las tools anteriores.
+def indicar_llamar_consultorio(motivo: str = "otro", resumen: str = "") -> str:
+    return pasar_a_secretaria(motivo, resumen)
+
+
+def derivar_a_recepcion(motivo: str = "otro", resumen: str = "", datos_aportados: str = "") -> str:
+    return pasar_a_secretaria(motivo, resumen or datos_aportados or "")
 
 
 _TOOL_MAP = {
+    "pasar_a_secretaria": pasar_a_secretaria,
     "indicar_llamar_consultorio": indicar_llamar_consultorio,
     "derivar_a_recepcion": derivar_a_recepcion,
     "agendar_turno": agendar_turno,
@@ -1805,15 +1840,16 @@ TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
-            "name": "indicar_llamar_consultorio",
+            "name": "pasar_a_secretaria",
             "description": (
                 "ÚNICA salida cuando el tema NO es de los que podés resolver "
                 "(turnos, disponibilidad, cancelar, reprogramar, obras sociales). "
+                "Deja el caso en la bandeja de la secretaria, que le contesta por este mismo chat. "
                 "Usala SOLO si: pide hablar con una persona; no encontrás un turno "
-                "que dice tener; no podés verificar quién es; dolor/prótesis/urgencia "
+                "que dice tener; no podés verificar quién es; dolor/urgencia "
                 "clínica; o falta un dato operativo que no tenés (precio, alias). "
                 "🚫 NO la uses porque no haya turnos libres: eso sí lo resolviste. "
-                "🚫 NUNCA prometas que recepción lo va a contactar ni que anotaste nada."
+                "🚫 NUNCA le des un teléfono para llamar."
             ),
             "parameters": {
                 "type": "object",

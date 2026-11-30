@@ -46,7 +46,7 @@ import httpx
 
 from bot.tools.appointment_tools import (
     API_BASE, HEADERS, set_opciones_ofrecidas, tomar_opciones_ofrecidas,
-    telefono_consultorio,
+    FRASE_PASO_SECRETARIA, texto_paso_secretaria,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,8 @@ BOTON_PARTICULAR = "Particular"
 BOTON_OTRO_DIA = "Otro día"
 BOTON_SI = "Sí"
 BOTON_CAMBIO = "Cambió"
-BOTON_LLAMAR = "Llamar"
+BOTON_LLAMAR = "Hablar con alguien"   # era "Llamar": el único teléfono es este chat (30/11)
+_BOTONES_LLAMAR = ("Llamar", BOTON_LLAMAR)
 BOTON_PRIMERA = "1ª consulta"
 BOTON_SEGUNDA = "2ª consulta o más"
 BOTON_CONFIRMO = "Lo confirmo"
@@ -75,16 +76,37 @@ _COMO_ELEGIR = ""   # la explicación la arma _como_elegir(t) con los horarios r
 
 
 def _botones_horarios(t: dict):
-    """Botones a la vista (no una lista que hay que abrir): los dos horarios
-    más cercanos y "Más horarios"; al final, "Otro día". Pedido de Claudio
-    25/11: la gente mayor no abre la lista "Elegir horario"."""
+    """Cómo se ofrecen los horarios del día.
+
+    - Uno o dos: botones a la vista (la hora + "Otro día").
+    - Más: lista nativa de WhatsApp con el botón "Ver horarios"; cada fila es
+      la hora y abajo el día y el profesional (pedido de Claudio 30/11). La
+      lista numerada sigue en el texto para quien prefiera escribir el número
+      (gente mayor que no abre listas, pedido del 25/11).
+    """
     o = t.get("oferta") or {}
     slots = o.get("slots") or []
-    pag = t.get("pagina", 0)
-    if pag * 2 >= len(slots):
-        pag = t["pagina"] = 0
-    # La lista completa va numerada en el texto; los botones son un atajo.
-    set_opciones_ofrecidas(slots[:2] + [BOTON_OTRO_DIA], siempre=True, tipo="botones")
+    t["pagina"] = 0
+    if len(slots) <= 2:
+        set_opciones_ofrecidas(slots + [BOTON_OTRO_DIA], siempre=True, tipo="botones")
+        return
+    detalle = " · ".join(x for x in (_dia_corto(o.get("fecha")), o.get("profesional")) if x)
+    set_opciones_ofrecidas(slots[:9] + [BOTON_OTRO_DIA], siempre=True, tipo="lista",
+                           titulo="Horarios libres", boton="Ver horarios",
+                           descripciones=[detalle] * len(slots[:9]) + ["Busco la fecha siguiente"])
+
+
+_DIAS_CORTOS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+
+
+def _dia_corto(fecha) -> str:
+    """"2026-12-02" → "Mié 2/12"."""
+    from datetime import date
+    try:
+        f = date.fromisoformat(str(fecha)[:10])
+    except (TypeError, ValueError):
+        return ""
+    return f"{_DIAS_CORTOS[f.weekday()]} {f.day}/{f.month}"
 
 
 def _pocos_o_elegir(t: dict) -> str:
@@ -109,7 +131,7 @@ def _como_elegir(t: dict) -> str:
         return ""
     filas = "\n".join(f"{_NUMEROS[i]} {h}" for i, h in enumerate(slots[:9]))
     return (f" Horarios libres:\n\n{filas}\n\n✍️ Respondé con el *número* (por ejemplo *1*), o tocá "
-            f"un botón. Si ninguno te sirve, tocá *Otro día*.")
+            f"*Ver horarios* 👇 y elegí la hora. Si ninguno te sirve, elegí *Otro día*.")
 
 CLAVE_PREVIO = "turno_previo"   # "ya tenía turno": buscar y asociar el existente
 
@@ -141,7 +163,10 @@ _PARTICULAR = re.compile(
 _YA_TENIA = re.compile(
     r"\bya (tenia|tengo|habia sacado|saque|me dieron)( un)? turno\b"
     r"|\bmi turno (del|de el|es el|era el|para el|era)\b"
-    r"|\btengo( un)? turno (el|para el|del|de el)\b")
+    r"|\b(tengo|tenia)( un)? turno (el|para el|del|de el|hoy|manana|a las|para hoy|para manana|con)\b"
+    # Chat real 30/11: "hoy tengo colocación de brackets", "lo tengo hoy 30 a
+    # las 10:30" se tomaban como pedido de turno nuevo.
+    r"|\b(hoy|manana) tengo\b|\blo tengo (hoy|manana|el|para)\b|\b(tengo|tenia) turno\b(?!.*\b(quiero|necesito|queria|quisiera)\b)")
 
 _DESPEDIDA = re.compile(r"\b(gracias|grax|chau|saludos|nos vemos|hasta (luego|mañana|el)"
                         r"|buen(a|as|os) (noche|noches|tarde|tardes|dia|dias))\b")
@@ -178,9 +203,26 @@ def dice_particular(texto: str) -> bool:
     return bool(_PARTICULAR.search(_norm(texto)))
 
 
-def _texto_llamar() -> str:
-    return (f"Para no hacerte perder tiempo, llamá al consultorio al "
-            f"{telefono_consultorio()} y te lo resuelven enseguida 🙏")
+def _texto_llamar(antes: str = "") -> str:
+    """Salida cuando el guion no puede resolver: pasa a la secretaria.
+
+    Antes decía "llamá al consultorio al 2604-590071", que es el mismo WhatsApp
+    del bot (chat real 30/11: "me salta que está apagado"). El webhook ve la
+    frase y deja el caso en la bandeja del panel.
+    """
+    return texto_paso_secretaria(antes)
+
+
+# Solo un saludo, sin pedido: "hola", "buen día", "buenas tardes!".
+_SALUDOS = r"(buen dia|buenos dias|buenas tardes|buenas noches|buenas|que tal)"
+_SOLO_SALUDO = re.compile(r"^(hola+|holi|" + _SALUDOS[1:-1] + r")( " + _SALUDOS + r")?"
+                          r"( (como (estas|andas|va|le va)|que tal))?$")
+
+
+def es_solo_saludo(texto: str) -> bool:
+    """Chat real 30/11: "Buen dia" se buscó como obra social ("No trabajamos con
+    una obra social que empiece así"). Un saludo nunca es un dato."""
+    return bool(_SOLO_SALUDO.match(_norm(texto)))
 
 
 # ── Utilidades ───────────────────────────────────────────────────────────────
@@ -220,15 +262,22 @@ _MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
           "septiembre", "octubre", "noviembre", "diciembre"]
 
 
+# Nombre completo o abreviado ("dic", "sept", "set"); "mar" no toma "martes".
+_MES_DICHO = {**{m: i + 1 for i, m in enumerate(_MESES)},
+              **{m[:3]: i + 1 for i, m in enumerate(_MESES)},
+              "sept": 9, "set": 9, "setiembre": 9}
+
+
 def _fecha_iso(dia_dicho: str) -> str:
     """"martes 24 de noviembre" es el 24, no el próximo martes: la fecha
     explícita manda sobre el día de la semana."""
     from backend.services.appointment_service import fecha_dicha_por_el_paciente, get_clinic_now
     n = _norm(dia_dicho)
     hoy = get_clinic_now().date()
-    m = re.search(r"\b(\d{1,2}) de (" + "|".join(_MESES) + r")\b", n)
+    # "2 de dic", "1 de dic.", "15 de sept" (chat real 30/11: "2 de dic" no se leía).
+    m = re.search(r"\b(\d{1,2})(?: de)? (" + "|".join(sorted(_MES_DICHO, key=len, reverse=True)) + r")\b", n)
     if m:
-        dia, mes = int(m.group(1)), _MESES.index(m.group(2)) + 1
+        dia, mes = int(m.group(1)), _MES_DICHO[m.group(2)]
     elif m := re.search(r"\b(\d{1,2})/(\d{1,2})\b", (dia_dicho or "").lower()):
         dia, mes = int(m.group(1)), int(m.group(2))
     else:
@@ -373,7 +422,7 @@ def responder_pregunta(pregunta: str) -> str:
                 "Sos la recepción de Silprodent, consultorio odontológico. Respondé en "
                 "español argentino con voseo, cálido y en 1 o 2 líneas, SOLO con estos "
                 "datos. Si la respuesta no está acá (precios, coberturas, diagnósticos), "
-                f"decí que lo consulte llamando al {telefono_consultorio()}. No ofrezcas "
+                "decí que se lo pasás a la secretaria y que le responde por este mismo chat. No ofrezcas "
                 "turnos ni preguntes nada.\n"
                 f"Horarios del consultorio: {get_horarios_texto()}\nSedes: {get_sedes_texto()}\n"
                 f"Profesionales: {get_especialistas_texto()}\n"
@@ -422,7 +471,7 @@ def _texto_tramite(que: str) -> str:
     if excepcion:
         texto += f" ({excepcion})"
     texto += f": {horarios}." if horarios else "."
-    return texto + f" Si tenés dudas, llamá al {telefono_consultorio()}."
+    return texto + " Si tenés alguna duda, escribime por acá y se la paso a la secretaria."
 
 
 def _seguimiento_tramite(d: dict) -> str:
@@ -440,8 +489,8 @@ def _seguimiento_tramite(d: dict) -> str:
         if franjas:
             return (f"Sí 😊 El {nombre.lower()} podés pasar en este horario: {franjas}. "
                     "No hace falta turno ni avisar antes.")
-        return (f"El {nombre.lower()} el consultorio no atiende. Podés pasar otro día en "
-                f"horario de atención, o llamar al {telefono_consultorio()}.")
+        return (f"El {nombre.lower()} el consultorio no atiende. Podés pasar cualquier otro día "
+                "en horario de atención 😊")
     return ("Podés pasar cuando te quede cómodo dentro del horario de atención 😊 No hace "
             "falta turno ni avisar antes.")
 
@@ -462,6 +511,19 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
     p = dict(estado.get(CLAVE_PREVIO) or {})
     respuestas_bot = [m["content"] for m in (history or []) if m.get("role") == "assistant"]
     ultima = respuestas_bot[-1] if respuestas_bot else ""
+
+    # Saluda de nuevo con un pedido a medias: se retoma donde quedó, sin tomar
+    # el saludo como dato (chat real 30/11: "Buen dia" buscado como obra social).
+    if es_solo_saludo(mensaje) and (t or p.get("esperando") == "dia"):
+        set_opciones_ofrecidas(None)
+        if not t:
+            return (f"¡{_saludo().capitalize()}! 😊 Sigamos con tu turno: ¿qué día y a qué hora lo tenías?",
+                    tomar_opciones_ofrecidas(), estado)
+        texto, _ = _siguiente_paso(t, telefono, dichos)
+        t["reiniciado"] = True
+        if texto:
+            texto = f"¡{_saludo().capitalize()}! 😊 Sigamos con tu turno. {texto}"
+        return _terminar(t, texto, estado, [{"role": "assistant", "content": ""}], ultima, "")
 
     # Botones y respuestas cortas que se resuelven sin la IA.
     from bot.tools.appointment_tools import motivo_por_boton_conducto
@@ -522,6 +584,18 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         estado["pausar"] = True
         return _texto_secretaria(), tomar_opciones_ofrecidas(), estado
 
+    # Ya se le pasó su turno a la secretaria y vuelve a decir el día ("sí, el
+    # 15 de diciembre"): no se arranca un pedido nuevo (prueba con IA real 30/11).
+    # La IA a veces lo marca "sacar_turno": solo cuenta como pedido nuevo si lo
+    # dice ("quiero otro turno").
+    if estado.get("previo_llamar") and not t and not p.get("esperando") \
+            and intencion not in ("cancelar_turno", "consultar_mis_turnos") \
+            and not (intencion == "sacar_turno" and _PIDE_TURNO.search(_norm(mensaje))) \
+            and (ya_tenia or datos.get("dia") or datos.get("hora") or datos.get("respuesta_si_no")):
+        set_opciones_ofrecidas(None)
+        return ("Ya le pasé tu consulta a la secretaria 😊 Te responde por este mismo chat "
+                "apenas pueda, así no se duplica nada."), tomar_opciones_ofrecidas(), estado
+
     # "Ya tenía turno" o cambiar uno: buscar el existente, nunca duplicar.
     cancelar = intencion == "cancelar_turno"
     if ya_tenia or cancelar or (p and intencion != "sacar_turno"):
@@ -533,14 +607,14 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
             # Ya se lo mandó a llamar por este turno: no se vuelve a preguntar
             # lo mismo en círculo (simulación 24/11).
             set_opciones_ofrecidas(None)
-            return ("Como no lo pude identificar desde acá, lo más seguro es llamar al "
-                    f"{telefono_consultorio()} 🙏 Así no se duplica nada."), tomar_opciones_ofrecidas(), estado
+            return ("Ya le pasé tu consulta a la secretaria 😊 Te responde por este mismo chat "
+                    "apenas pueda, así no se duplica nada."), tomar_opciones_ofrecidas(), estado
         p["ya_llamo"] = bool(estado.get("previo_llamar"))
         r = _turno_previo(p, datos, mensaje, telefono)
         if r[0] == "respuesta":
             _, texto, p = r
             estado = _cortar_flujo(estado) if p is None else {**_cortar_flujo(estado), CLAVE_PREVIO: p}
-            if p is None and "llamá al consultorio" in texto:
+            if p is None and FRASE_PASO_SECRETARIA in texto:
                 estado["previo_llamar"] = True
             return _con_saludo(texto, history), tomar_opciones_ofrecidas(), estado
         # Pasa a buscar horario nuevo para el turno encontrado.
@@ -600,8 +674,8 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
     if not t.get("aviso_urgencia") and _URGENCIA.search(_norm(mensaje)):
         t["aviso_urgencia"] = True
         aparte = (aparte + "\n\n" if aparte else "") + (
-            f"Si es una urgencia (dolor fuerte, hinchazón), llamá al {telefono_consultorio()} "
-            "así te ven por sobreturno. Igual te busco el turno más cercano:")
+            "Si es una urgencia (dolor fuerte, hinchazón), avisame *urgente* y le paso tu caso a "
+            "la secretaria para ver si te pueden dar un sobreturno. Igual te busco el turno más cercano:")
 
     n_msg = _norm(mensaje)
     sin_datos = not any(datos.get(k) for k in ("motivo", "obra_social", "cobertura", "hora", "nombre", "apellido"))
@@ -615,8 +689,7 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         # ofrecer lo mismo pidiendo perdón.
         t["terminado"] = True
         set_opciones_ofrecidas(None)
-        texto = ("Entendido 😊 Si más adelante te sirve otro día u horario, escribime y te lo busco. "
-                 f"Si es urgente, llamá al {telefono_consultorio()}.")
+        texto = ("Entendido 😊 Si más adelante te sirve otro día u horario, escribime y te lo busco.")
         return _terminar(t, texto, estado, history, ultima, "")
 
     propuesto_antes = t.get("motivo_propuesto")
@@ -643,8 +716,9 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
             t["terminado"] = True
             set_opciones_ofrecidas(None)
             texto = (f"Antes del *{o.get('fecha_texto')}* no me queda lugar, y no quiero hacerte dar "
-                     f"vueltas. Si es urgente, llamá al {telefono_consultorio()} así te ven por "
-                     "sobreturno. Si te sirve ese día, escribime y te lo agendo 😊")
+                     "vueltas. Si te sirve ese día, escribime y te lo agendo 😊 Si es urgente, "
+                     "tocá *Hablar con alguien* y se lo paso a la secretaria.")
+            set_opciones_ofrecidas([BOTON_LLAMAR], siempre=True, tipo="botones")
     else:
         t.pop("misma_oferta", None)
     return _terminar(t, texto, estado, history, ultima, aparte)
@@ -732,8 +806,19 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
         p["preferencia"] = d["preferencia_horaria"]
 
     def llamar():
-        return ("respuesta", "No llego a identificar ese turno desde acá, y no quiero "
-                "sacarte uno repetido. " + _texto_llamar(), None)
+        # Casi siempre es un turno que la secretaria dio por WhatsApp y no está
+        # cargado en el panel (chats reales 27 y 30/11). Se le pasa a ella con
+        # lo que dijo, en vez de repreguntar o mandarlo a un teléfono.
+        cuando = ""
+        dia_dicho = d.get("dia") or p.get("dia_dicho")
+        hora_dicha = d.get("hora") or p.get("hora_dicha")
+        if dia_dicho:
+            dia = str(dia_dicho).strip()
+            de = " de " if _norm(dia).split(" ")[0] in ("hoy", "manana", "pasado") else " del "
+            cuando = f"{de}*{dia}" + (f" a las {hora_dicha}" if hora_dicha else "") + "*"
+        return ("respuesta", f"Ese turno{cuando} no lo veo cargado en la agenda del sistema; "
+                "seguro lo anotó la secretaria y no quiero sacarte uno repetido. "
+                + _texto_llamar(), None)
 
     def asociar(turno: dict, cambiar: bool):
         cuando = datetime.fromisoformat(turno["date"])
@@ -754,6 +839,49 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
                 f"{turno['hora']}* con {turno['professional']} ({(turno.get('reason') or 'consulta').lower()}). "
                 "¿Lo confirmás o querés cambiarlo?",
                 {"esperando": "confirmar", "turno": turno})
+
+    def nombre_dicho() -> str:
+        partes = [x for x in (d.get("nombre"), d.get("apellido")) if x]
+        if partes:
+            return " ".join(partes)
+        # "Carlos Pérez" suelto, sin que la IA lo haya separado.
+        crudo = re.sub(r"^(soy|es|a nombre de|esta a nombre de|está a nombre de)\s+", "",
+                       (mensaje or "").strip(), flags=re.IGNORECASE).strip(" .!")
+        if 2 <= len(crudo.split()) <= 4 and re.fullmatch(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .-]+", crudo):
+            return crudo
+        return ""
+
+    def buscar_en_el_dia():
+        """Pedido de Claudio (30/11): el turno no está a nombre de este número
+        (la secretaria lo cargó sin teléfono). Se pregunta a nombre de quién
+        está y se lo busca en la agenda de ese día. El bot nunca dice nombres:
+        el paciente dice quién es y solo se confirma si coincide."""
+        dia_txt = d.get("dia") or p.get("dia_dicho")
+        iso_dia = _fecha_iso(dia_txt) if dia_txt else ""
+        if not iso_dia:
+            return llamar()
+        p["dia_dicho"], p["iso_dicho"] = dia_txt, iso_dia
+        if d.get("hora"):
+            p["hora_dicha"] = d["hora"]
+        nombre = nombre_dicho() if p.get("esperando") == "nombre" or d.get("apellido") else ""
+        if not nombre:
+            if p.get("esperando") == "nombre":
+                return llamar()
+            p["esperando"] = "nombre"
+            return ("respuesta", "Con tu número no lo encuentro, pero lo busco en la agenda de ese día 😊 "
+                    "¿A nombre de quién está el turno? Decime *nombre y apellido*.", p)
+        try:
+            estado_http, r = _post("/api/bot/turno-del-dia", {
+                "fecha": iso_dia, "hora": p.get("hora_dicha"), "nombre": nombre,
+                "requester_phone": telefono}, timeout=15)
+        except Exception:
+            estado_http, r = 0, {}
+        if estado_http == 200 and r.get("estado") == "asociado":
+            return asociar(r["turno"], p.get("cambiar"))
+        return llamar()
+
+    if p.get("esperando") == "nombre":
+        return buscar_en_el_dia()
 
     if p.get("esperando") == "es_ese":
         iso_dicho = _fecha_iso(d["dia"]) if d.get("dia") else ""
@@ -799,13 +927,14 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
     if not turnos:
         # Regla del 24/11: primero se pregunta el día; recién si no aparece,
         # a llamar (prueba real: mandaba a llamar de entrada).
-        if p.get("esperando") == "dia" or (d.get("dia") and p.get("pregunto_dia")):
+        # Si ya dijo el día, no se le vuelve a preguntar (chat real 30/11:
+        # "tengo turno el 2 de dic" → "¿qué día lo tenías?" y al toque "llamá").
+        if d.get("dia"):
+            return buscar_en_el_dia()
+        if p.get("esperando") == "dia":
             return llamar()
         p["esperando"], p["pregunto_dia"] = "dia", True
-        if d.get("dia"):
-            return ("respuesta", "No encuentro un turno a tu nombre ese día. ¿Me decís qué día "
-                    "y a qué hora lo tenías?", p)
-        return ("respuesta", "¿Qué día tenías el turno? Así lo busco en la agenda.", p)
+        return ("respuesta", "¿Qué día y a qué hora tenías el turno? Así lo busco en la agenda 😊", p)
     p["varios"] = len({x.get("paciente") for x in turnos}) > 1
     iso = _fecha_iso(d["dia"]) if d.get("dia") else ""
     if p.get("cancelar") and not iso and len(turnos) == 1:
@@ -826,12 +955,11 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
                     f"*{fecha_en_palabras(cuando.date())} a las {cuando.strftime('%H:%M')}* "
                     f"({(unico.get('reason') or 'consulta').lower()}). ¿Es ese?",
                     {**p, "esperando": "es_ese", "propuesto": unico})
-        if p.get("esperando") != "dia" and not p.get("ya_llamo"):
+        if p.get("esperando") != "dia" and not p.get("ya_llamo") and not iso:
             # Puede haber dicho "en un par de días": se le pide el día una vez.
             p["esperando"], p["pregunto_dia"] = "dia", True
-            return ("respuesta", "No encuentro un turno tuyo ese día. ¿Me decís qué día y a "
-                    "qué hora lo tenías?", p)
-        return llamar()
+            return ("respuesta", "¿Qué día y a qué hora tenías el turno? Así lo busco 😊", p)
+        return buscar_en_el_dia()
     if p.get("esperando") == "dia":
         # No recuerda el día: solo se asocia si hay uno solo, sin dudas.
         return asociar(turnos[0], p.get("cambiar")) if len(turnos) == 1 else llamar()
@@ -900,7 +1028,7 @@ def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
 
     # Sin cupo: el paciente elige una salida.
     if esperando == "sin_cupo":
-        if _es(mensaje, BOTON_LLAMAR):
+        if any(_es(mensaje, b) for b in _BOTONES_LLAMAR):
             t["llamar"] = True
             return
         if _es(mensaje, BOTON_OTRO_DIA) and not d.get("dia"):
@@ -1353,9 +1481,9 @@ def _sin_cupo(t: dict, d: dict):
     franja = " en esa franja" if t.get("preferencia_horaria") else ""
     frases = [
         f"Para {t['motivo'].lower()}{con} no me quedan turnos libres{franja} en las próximas semanas.{extra} "
-        f"¿Querés que busque otro día, o preferís llamar al consultorio?",
+        f"¿Querés que busque otro día, o preferís que te atienda la secretaria por acá?",
         f"Sigo sin lugar para {t['motivo'].lower()}{con}{franja}.{extra} Podés elegir otro día "
-        f"o una franja distinta, o llamar al {telefono_consultorio()}.",
+        f"o una franja distinta, o tocar *{BOTON_LLAMAR}* y se lo paso a la secretaria.",
     ]
     return None, frases[min(vez, len(frases) - 1)]
 

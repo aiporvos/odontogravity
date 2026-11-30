@@ -26,7 +26,7 @@ def enviados(monkeypatch):
     """Intercepta los envios a WhatsApp para poder mirarlos."""
     registro = {"listas": [], "textos": []}
 
-    async def _lista(jid, cuerpo, opciones, boton=None, titulo=None):
+    async def _lista(jid, cuerpo, opciones, boton=None, titulo=None, descripciones=None):
         registro["listas"].append({"cuerpo": cuerpo, "opciones": list(opciones),
                                    "boton": boton, "titulo": titulo})
         return True

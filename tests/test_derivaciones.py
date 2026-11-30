@@ -58,10 +58,15 @@ def test_dos_mensajes_sobre_lo_mismo_no_son_dos_casos(db):
     )
 
 
-def test_problemas_distintos_son_casos_distintos(db):
+def test_un_chat_es_una_sola_tarjeta(db):
+    """30/11: un mismo chat no se apila en la bandeja; lo nuevo actualiza el
+    caso abierto, y lo clínico no se pierde."""
     crear_derivacion(db, JID, MotivoDerivacion.identidad, "No puede cancelar.")
     crear_derivacion(db, JID, MotivoDerivacion.clinico, "Le duele una muela.")
-    assert len(pendientes(db)) == 2
+    abiertas = pendientes(db)
+    assert len(abiertas) == 1
+    assert abiertas[0].motivo == MotivoDerivacion.clinico
+    assert abiertas[0].resumen == "Le duele una muela."
 
 
 def test_conversaciones_distintas_no_se_mezclan(db):
@@ -125,7 +130,7 @@ PROMESA = "No lo encuentro en esta agenda. Dejé la consulta para que recepción
 def test_no_deja_pasar_un_aviso_que_no_ocurrio(monkeypatch):
     texto = _correr(monkeypatch, PROMESA, tool=None)
     assert "Dejé la consulta" not in texto
-    assert "llamar" in texto.lower() or "2604" in texto
+    assert "secretaria" in texto.lower() and "2604" not in texto
 
 
 @pytest.mark.parametrize("promesa", [
@@ -141,7 +146,7 @@ def test_reconoce_las_formas_de_prometer_el_aviso(monkeypatch, promesa):
     texto = _correr(monkeypatch, promesa, tool=None)
     assert "Dejé la consulta" not in texto
     assert "van a contactar" not in texto.lower()
-    assert "llamar" in texto.lower() or "2604" in texto
+    assert "secretaria" in texto.lower() and "2604" not in texto
 
 
 def test_si_indico_llamar_el_mensaje_sale(monkeypatch):
@@ -151,7 +156,7 @@ def test_si_indico_llamar_el_mensaje_sale(monkeypatch):
 def test_si_la_herramienta_fallo_no_se_promete(monkeypatch):
     texto = _correr(monkeypatch, PROMESA, resultado_tool="❌ NO se pudo")
     assert "Dejé la consulta" not in texto
-    assert "llamar" in texto.lower() or "2604" in texto
+    assert "secretaria" in texto.lower() and "2604" not in texto
 
 
 def test_un_mensaje_normal_no_se_toca(monkeypatch):

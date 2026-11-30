@@ -15,7 +15,7 @@ from bot.tools.appointment_tools import (
     set_estado_conversacion, get_estado_conversacion, resumen_estado,
     set_ultimo_mensaje, set_dichos_por_el_paciente,
     reiniciar_disponibilidad, disponibilidad_consultada,
-    telefono_consultorio, set_opciones_ofrecidas,
+    telefono_consultorio, set_opciones_ofrecidas, texto_paso_secretaria,
     es_afirmacion, set_ultima_respuesta_bot,
     confirmacion_turno_agendada, reiniciar_confirmacion_turno,
 )
@@ -38,7 +38,7 @@ from backend.services.config import get_config
 # Lo que recibe el prompt si la base no responde. Antes iban valores fijos que
 # el modelo repetia como ciertos (horario viejo, OSDE como cubierta, "San Rafael"
 # como direccion).
-SIN_DATO = "(no se pudo leer de la base: no lo afirmes; si el paciente lo pregunta, indicale llamar al consultorio)"
+SIN_DATO = "(no se pudo leer de la base: no lo afirmes; si el paciente lo pregunta, pasale la consulta a la secretaria con `pasar_a_secretaria`)"
 
 
 def get_especialistas_texto() -> str:
@@ -372,9 +372,9 @@ Nunca inventes horarios, fechas, cobertura, profesionales, turnos, dirección ni
 
 🚫 NUNCA hagas la misma pregunta dos veces con las mismas palabras. Si la respuesta no resolvió, reinterpretala, guardá con `recordar_dato` lo nuevo que dijo, consultá una herramienta, reformulá incorporándolo o avanzá sin esa pregunta. Dar vueltas en círculo es peor que derivar.
 
-Si no podés avanzar de forma segura (sin loops, sin inventar, sin interrogar indefinidamente), **llamá a `indicar_llamar_consultorio(motivo, resumen)`**: es la herramienta de salida (sin llamarla no hay teléfono ni registro) y te devuelve el teléfono. Decile que llame: "Para eso necesitás llamar al consultorio al *2604-590071*." (usá el teléfono que devolvió, no otro). 🚫 NO digas que dejaste la consulta anotada ni que alguien lo va a contactar: no hay bandeja.
+Si no podés avanzar de forma segura (sin loops, sin inventar, sin interrogar indefinidamente), **llamá a `pasar_a_secretaria(motivo, resumen)`**: deja el caso en la bandeja de la secretaria, que le contesta por ESTE MISMO chat. Después decile con calidez: "Le paso tu consulta a la secretaria y te responde por este mismo chat apenas pueda 🙏". 🚫 PROHIBIDO decirle que llame o darle un teléfono: el único número del consultorio es este WhatsApp. 🚫 Nunca digas "no estás registrado en el sistema": si no lo encontrás, decí "todavía no te tengo cargado/a" y seguí.
 
-Usala SOLO si el tema NO es de los que resolvés vos (turnos, disponibilidad, cancelar, reprogramar, obras sociales). Si no hay turnos libres, decilo y listo: eso sí lo resolviste. Casos típicos: precios, presupuestos y costos; coberturas que no podés verificar; urgencias o situaciones clínicas que exceden un turno; un turno que dice tener y no aparece (🚫 no pidas DNI).
+Usala SOLO si el tema NO es de los que resolvés vos (turnos, disponibilidad, cancelar, reprogramar, obras sociales). Si no hay turnos libres, decilo y listo: eso sí lo resolviste. Casos típicos: precios, presupuestos y costos; coberturas que no podés verificar; urgencias o situaciones clínicas que exceden un turno; un turno que dice tener y no aparece (🚫 no pidas DNI; en el resumen poné el día y la hora que dijo).
 
 ---
 
@@ -971,9 +971,10 @@ def chat(user_message: str, history: list[dict] | None = None,
     def _promete_sin_cumplir(texto: str, agendo_de_verdad: bool) -> bool:
         return bool(texto) and not agendo_de_verdad and bool(_CONFIRMA_TURNO.search(texto))
 
-    # Lo mismo para promesas vacías de "te van a contactar" / "dejé la consulta":
-    # ya no hay bandeja de derivaciones. La única salida válida es indicar llamar
-    # (herramienta indicar_llamar_consultorio).
+    # Lo mismo para promesas vacías de "te van a contactar" / "dejé la consulta"
+    # sin haber pasado por `pasar_a_secretaria`. Se reemplazan por el texto de
+    # paso, y el webhook deja el caso en la bandeja al ver esa frase: así la
+    # promesa siempre tiene una fila detrás.
     _PROMETE_AVISO = re.compile(
         r"(dej[eé]\s+(la\s+)?consulta|le\s+aviso\s+a|avis[eé]\s+a\s+recepci|"
         r"qued[oó]\s+anotad|lo\s+deriv[eé]|te\s+van\s+a\s+(llamar|contactar)|"
@@ -983,10 +984,7 @@ def chat(user_message: str, history: list[dict] | None = None,
         re.IGNORECASE,
     )
 
-    _AVISO_SIN_CASO = (
-        "Para eso necesitás hablar por teléfono con el consultorio. "
-        f"Podés llamar al *{telefono_consultorio()}* y te atienden directamente."
-    )
+    _AVISO_SIN_CASO = texto_paso_secretaria()
 
     # ── Los horarios que salen tienen que ser los que devolvio el sistema ──
     #
@@ -1434,7 +1432,7 @@ def chat(user_message: str, history: list[dict] | None = None,
                     if tc.function.name == "agendar_turno" and tool_result.startswith("✅"):
                         agendo_de_verdad = True
                     if tc.function.name in (
-                        "indicar_llamar_consultorio", "derivar_a_recepcion",
+                        "pasar_a_secretaria", "indicar_llamar_consultorio", "derivar_a_recepcion",
                     ) and tool_result.startswith("✅"):
                         derivo_de_verdad = True
                     # Los argumentos traen nombre, DNI y motivo: solo el nombre de la tool.
@@ -1510,6 +1508,5 @@ def chat(user_message: str, history: list[dict] | None = None,
             logger.error("AI_AGENT -> Falló OpenAI (%s): %s", model, e)
 
     return (
-        "Perdón, tuve un problema para procesar tu mensaje. 🙏 Probá de nuevo "
-        f"en unos minutos o llamá al consultorio al *{telefono_consultorio()}*."
+        texto_paso_secretaria("Perdón, tuve un problema para procesar tu mensaje.")
     ), None, get_estado_conversacion()

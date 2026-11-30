@@ -81,9 +81,23 @@
     })();
 
     // ── Show App ───────────────────────────────────────
+    let _contadorDerivaciones = null;
+
     function showApp() {
         loginScreen.classList.add('hidden');
         appScreen.classList.remove('hidden');
+
+        // "Necesita atención": el contador (y el aviso sonoro) se miran aunque
+        // no estés parado en esa pantalla. Va acá y no en init(): antes del
+        // login la consulta devuelve 401 y API.request recarga la página (bucle).
+        // Cada 30 s también con la pestaña en segundo plano: la secretaria
+        // trabaja en WhatsApp Web y el aviso tiene que sonar igual.
+        if (typeof DerivacionesPage !== 'undefined' && !_contadorDerivaciones) {
+            DerivacionesPage.revisarPendientes();
+            _contadorDerivaciones = setInterval(() => {
+                if (API.isAuthenticated()) DerivacionesPage.revisarPendientes();
+            }, 30 * 1000);
+        }
 
         // Set user info
         const user = API.user;

@@ -1,24 +1,30 @@
 /**
- * Derivaciones — lo que el bot no pudo resolver y espera a una persona.
+ * Necesita atención: lo que el bot no pudo resolver y espera a la secretaria.
  *
- * Antes esto no existía: el bot le decía al paciente "dejé la consulta para que
- * la revisen" y lo único que pasaba era que se callaba treinta minutos. Una
- * paciente pidió cancelar su turno del día siguiente, el bot no pudo
- * identificarla y nadie se enteró. El turno siguió en la agenda.
+ * Historia: la bandeja existió (sep/2026) y se sacó porque el bot se quedaba
+ * callado esperando a alguien que no se enteraba. Volvió el 30/11/2026 porque
+ * el único teléfono del consultorio es el mismo WhatsApp del bot: "llamá al
+ * consultorio" no tenía salida. Ahora:
+ *   - el bot NO se queda mudo: al paciente le dice que la secretaria le
+ *     responde por el mismo chat y sigue atendiendo lo demás;
+ *   - la secretaria contesta desde WhatsApp Web como siempre (el bot se calla
+ *     solo en ese chat cuando ella escribe);
+ *   - acá ve qué la espera, con aviso sonoro, y lo devuelve al bot al terminar.
  */
 const MOTIVOS = {
-    identidad: { texto: 'No se pudo identificar', clase: 'badge-pending' },
+    identidad: { texto: 'Turno que no encuentro', clase: 'badge-pending' },
     pedido_de_persona: { texto: 'Pidió hablar con alguien', clase: 'badge-confirmed' },
-    clinico: { texto: 'Molestia o dolor', clase: 'badge-cancelled' },
-    dato_faltante: { texto: 'Falta un dato', clase: 'badge-pending' },
-    otro: { texto: 'Otro', clase: 'badge-confirmed' },
+    clinico: { texto: 'Dolor o urgencia', clase: 'badge-cancelled' },
+    dato_faltante: { texto: 'Precio u otro dato', clase: 'badge-pending' },
+    otro: { texto: 'Archivo u otra consulta', clase: 'badge-confirmed' },
 };
 
 Router.register('derivaciones', async (container) => {
     container.innerHTML = `
         <div class="page-header">
-            <h1>Derivaciones</h1>
-            <div class="page-header-actions">
+            <h1>Necesita atención</h1>
+            <div class="page-header-actions" style="display:flex;gap:1rem;align-items:center;">
+                <button class="btn btn-sm btn-secondary" id="btn-avisos">🔔 Activar avisos</button>
                 <label style="font-size:.85rem;color:var(--slate-500);display:flex;align-items:center;gap:.4rem;">
                     <input type="checkbox" id="ver-resueltas"> Ver también las resueltas
                 </label>
@@ -26,8 +32,10 @@ Router.register('derivaciones', async (container) => {
         </div>
         <div class="card">
             <p style="font-size:.85rem;color:var(--slate-500);margin-bottom:.75rem;">
-                Conversaciones que el asistente no pudo resolver solo. Los datos que
-                el paciente ya dio están acá: no hace falta volver a pedírselos.
+                Chats que el asistente no pudo resolver solo. Al paciente ya se le dijo que le
+                respondés <b>por el mismo WhatsApp</b>. Tocá <b>Abrir chat</b>, contestale desde
+                WhatsApp Web (el asistente se calla solo en ese chat) y al terminar tocá
+                <b>Listo</b>: el asistente vuelve a atender ese número.
             </p>
             <div id="derivaciones-tabla"><div class="loading-page"><div class="spinner"></div></div></div>
         </div>`;
@@ -35,10 +43,34 @@ Router.register('derivaciones', async (container) => {
     document.getElementById('ver-resueltas').addEventListener('change', (e) => {
         DerivacionesPage.cargar(e.target.checked);
     });
+    const btnAvisos = document.getElementById('btn-avisos');
+    DerivacionesPage.pintarBotonAvisos(btnAvisos);
+    btnAvisos.addEventListener('click', async () => {
+        await DerivacionesPage.pedirPermisoAvisos();
+        DerivacionesPage.pintarBotonAvisos(btnAvisos);
+        DerivacionesPage.sonar();
+    });
     DerivacionesPage.cargar(false);
 });
 
 const DerivacionesPage = {
+    _ultimosPendientes: null,
+
+    // WhatsApp Web en una pestaña con nombre fijo: se reusa en vez de abrir
+    // una nueva por cada caso.
+    linkChat(tel) {
+        return `https://web.whatsapp.com/send?phone=${encodeURIComponent(tel)}`;
+    },
+
+    estadoBot(d) {
+        if (d.estado === 'resuelta') return '';
+        if (d.bot_pausado_hasta) {
+            const hasta = new Date(d.bot_pausado_hasta + 'Z');
+            return `<div style="font-size:.75rem;color:var(--slate-500);margin-top:.2rem;">🔕 Asistente callado hasta ${hasta.toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit', hour12: false})}</div>`;
+        }
+        return `<div style="font-size:.75rem;color:var(--slate-500);margin-top:.2rem;">🤖 Asistente activo en este chat</div>`;
+    },
+
     async cargar(incluirResueltas = false) {
         try {
             const filas = await API.getDerivaciones(incluirResueltas);
@@ -46,35 +78,40 @@ const DerivacionesPage = {
                 filas,
                 porPagina: 20,
                 vacio: incluirResueltas
-                    ? 'No hay derivaciones registradas'
-                    : 'No hay nada esperando a recepción 👌',
+                    ? 'No hay casos registrados'
+                    : 'No hay nada esperando 👌',
                 filaAttrs: d => d.estado === 'resuelta' ? 'style="opacity:.55"' : '',
                 columnas: [
-                    // Se ordena por la fecha real, no por el texto.
-                    {titulo: 'Cuándo', valor: d => new Date(d.created_at),
-                     html: d => UI.formatDateTime(d.created_at)},
-                    {titulo: 'Teléfono', valor: d => d.telefono,
-                     html: d => d.telefono
-                        ? `<a href="https://wa.me/${UI.escape(d.telefono)}" target="_blank" rel="noopener">${UI.escape(d.telefono)}</a>`
-                        : '—'},
+                    // created_at viene en UTC sin zona: con la "Z" se muestra en hora local.
+                    {titulo: 'Cuándo', valor: d => new Date(d.created_at + 'Z'),
+                     html: d => UI.formatDateTime(d.created_at + 'Z')},
+                    {titulo: 'Quién', valor: d => d.paciente || d.telefono,
+                     html: d => `<div>${UI.escape(d.paciente || 'Sin ficha')}</div>` +
+                        `<div style="font-size:.8rem;color:var(--slate-500);">${UI.escape(d.telefono || '—')}</div>`},
                     {titulo: 'Motivo', valor: d => (MOTIVOS[d.motivo] || {}).texto || d.motivo,
                      html: d => {
                         const m = MOTIVOS[d.motivo] || MOTIVOS.otro;
                         return `<span class="badge ${m.clase}">${m.texto}</span>`;
                      }},
-                    {titulo: 'Qué necesita', valor: d => d.resumen,
+                    {titulo: 'Qué dijo', valor: d => d.resumen,
                      html: d => `<div>${UI.escape(d.resumen)}</div>` + (d.datos_aportados
                         ? `<div style="font-size:.8rem;color:var(--slate-500);margin-top:.2rem;">
                              Ya dio: ${UI.escape(d.datos_aportados)}</div>`
                         : '')},
                     {titulo: 'Estado', valor: d => d.estado,
-                     html: d => d.estado === 'resuelta'
+                     html: d => (d.estado === 'resuelta'
                         ? `<span class="badge badge-completed">Resuelta</span>` +
                           (d.resuelta_por ? `<div style="font-size:.75rem;color:var(--slate-500);">${UI.escape(d.resuelta_por)}</div>` : '')
-                        : '<span class="badge badge-pending">Pendiente</span>'},
+                        : d.respondida_en_whatsapp
+                            ? '<span class="badge badge-confirmed">Ya le escribiste</span>'
+                            : '<span class="badge badge-pending">Esperando</span>') + this.estadoBot(d)},
                     {titulo: '', orden: false, valor: () => '',
-                     html: d => d.estado === 'resuelta' ? '' :
-                        `<button class="btn btn-sm btn-primary" onclick="DerivacionesPage.resolver('${d.id}')">Resolver</button>`},
+                     html: d => d.estado === 'resuelta' ? '' : `
+                        <div style="display:flex;flex-direction:column;gap:.3rem;">
+                            ${d.telefono ? `<a class="btn btn-sm btn-primary" href="${this.linkChat(d.telefono)}" target="whatsapp" rel="noopener" onclick="DerivacionesPage.tomar('${d.id}', true)">Abrir chat</a>` : ''}
+                            ${d.bot_pausado_hasta ? '' : `<button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.tomar('${d.id}')">Callar asistente</button>`}
+                            <button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.resolver('${d.id}')">Listo ✓</button>
+                        </div>`},
                 ],
             });
             this.actualizarBadge(filas);
@@ -84,31 +121,101 @@ const DerivacionesPage = {
         }
     },
 
+    recargar() {
+        if (document.getElementById('derivaciones-tabla')) {
+            this.cargar(document.getElementById('ver-resueltas')?.checked || false);
+        }
+    },
+
+    // Abrir el chat = tomarlo: el asistente se calla ahí para no pisarse.
+    async tomar(id, silencioso = false) {
+        try {
+            await API.tomarDerivacion(id);
+            if (!silencioso) UI.toast('El asistente no va a contestar en ese chat', 'success');
+            setTimeout(() => this.recargar(), 600);
+        } catch (err) { if (!silencioso) UI.toast(err.message, 'error'); }
+    },
+
     async resolver(id) {
         const ok = await UI.confirm(
-            'Resolver derivación',
-            '¿La atendiste? Se saca de la lista de pendientes.');
+            'Listo',
+            '¿Ya lo atendiste? Se saca de la lista y el asistente vuelve a contestar en ese chat.');
         if (!ok) return;
         try {
-            await API.resolverDerivacion(id, { por: (API.user || {}).email || null });
-            UI.toast('Derivación resuelta', 'success');
-            this.cargar(document.getElementById('ver-resueltas')?.checked || false);
+            await API.resolverDerivacion(id, { por: (API.user || {}).email || null, devolver_al_bot: true });
+            UI.toast('Listo, el asistente vuelve a atender ese número', 'success');
+            this.recargar();
         } catch (err) { UI.toast(err.message, 'error'); }
     },
 
     actualizarBadge(filas) {
+        const pendientes = (filas || []).filter(d => d.estado === 'pendiente');
         const badge = document.getElementById('badge-derivaciones');
-        if (!badge) return;
-        const pendientes = (filas || []).filter(d => d.estado === 'pendiente').length;
-        badge.textContent = pendientes || '';
-        badge.style.display = pendientes ? '' : 'none';
+        if (badge) {
+            badge.textContent = pendientes.length || '';
+            badge.style.display = pendientes.length ? '' : 'none';
+        }
+        const base = document.title.replace(/^\(\d+\) /, '');
+        document.title = pendientes.length ? `(${pendientes.length}) ${base}` : base;
+
+        // Aviso solo por casos NUEVOS (no en la primera carga ni por los que ya estaban).
+        const ids = new Set(pendientes.map(d => d.id));
+        if (this._ultimosPendientes) {
+            const nuevos = pendientes.filter(d => !this._ultimosPendientes.has(d.id));
+            if (nuevos.length) this.avisar(nuevos);
+        }
+        this._ultimosPendientes = ids;
+    },
+
+    avisar(nuevos) {
+        this.sonar();
+        if ('Notification' in window && Notification.permission === 'granted') {
+            const d = nuevos[0];
+            const m = (MOTIVOS[d.motivo] || MOTIVOS.otro).texto;
+            const n = new Notification(nuevos.length > 1 ? `${nuevos.length} chats necesitan atención` : `Necesita atención: ${m}`, {
+                body: `${d.paciente || d.telefono || ''} — ${(d.resumen || '').slice(0, 120)}`,
+                tag: 'silprodent-atencion',
+            });
+            n.onclick = () => { window.focus(); Router.navigate('derivaciones'); n.close(); };
+        }
+    },
+
+    // Dos tonos cortos, sin archivos de audio.
+    sonar() {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            [0, 0.18].forEach((t, i) => {
+                const o = ctx.createOscillator(), g = ctx.createGain();
+                o.frequency.value = i ? 880 : 660;
+                g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+                g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.02);
+                g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.16);
+                o.connect(g).connect(ctx.destination);
+                o.start(ctx.currentTime + t);
+                o.stop(ctx.currentTime + t + 0.17);
+            });
+        } catch (e) { /* sin audio: queda el contador */ }
+    },
+
+    async pedirPermisoAvisos() {
+        if ('Notification' in window && Notification.permission === 'default') {
+            try { await Notification.requestPermission(); } catch (e) { /* navegador viejo */ }
+        }
+    },
+
+    pintarBotonAvisos(btn) {
+        if (!btn) return;
+        const ok = 'Notification' in window && Notification.permission === 'granted';
+        btn.textContent = ok ? '🔔 Avisos activados (probar sonido)' : '🔔 Activar avisos';
     },
 
     // El contador del menú se actualiza aunque no estés en la pantalla: si no,
     // nadie se entera de que hay alguien esperando.
     async revisarPendientes() {
         try {
-            this.actualizarBadge(await API.getDerivaciones(false));
+            const filas = await API.getDerivaciones(false);
+            this.actualizarBadge(filas);
+            if (document.getElementById('derivaciones-tabla')) this.recargar();
         } catch (e) { /* sin conexión: el contador espera al próximo ciclo */ }
     },
 };

@@ -356,6 +356,10 @@ async def ycloud_webhook(request: Request, background_tasks: BackgroundTasks):
         texto_propio = ""
         if msg_data.get("type") == "text":
             texto_propio = (msg_data.get("text", {}).get("body") or "").strip()
+        elif msg_data.get("type") in ("image", "video", "document", "audio", "sticker"):
+            # El bot nunca manda archivos ni audios: si salió uno desde el
+            # número de la clínica, lo mandó la secretaria a mano.
+            texto_propio = f"[La secretaria mandó un {msg_data.get('type')}]"
         clean_to = "".join(filter(str.isdigit, to_number or ""))
         if texto_propio and clean_to:
             background_tasks.add_task(
@@ -395,7 +399,7 @@ async def ycloud_webhook(request: Request, background_tasks: BackgroundTasks):
         logger.info(f"⏭️ Reacción recibida de {remote_jid}, ignorada")
         return {"status": "ignored_reaction"}
     elif message_type in ("image", "video", "document"):
-        # Imágenes, videos, documentos — avisar que no se pueden procesar
+        # Imágenes, videos, documentos: el bot no los lee, la secretaria sí.
         logger.info(f"📎 Archivo {message_type} recibido de {ofuscar_telefono(remote_jid)}")
         if bot_silenciado(remote_jid):
             return {"status": "silenciado"}
@@ -403,14 +407,8 @@ async def ycloud_webhook(request: Request, background_tasks: BackgroundTasks):
         # devolvia cuatro veces el mismo texto: paso en vivo.
         if not _corresponde_avisar(remote_jid):
             return {"status": "aviso_ya_enviado"}
-        background_tasks.add_task(
-            send_whatsapp_message,
-            remote_jid,
-            "¡Hola! 🦷 Por el momento solo puedo procesar mensajes de *texto* y *audio*. "
-            "No puedo ver imágenes, videos ni documentos. "
-            "Si necesitás enviar una radiografía o estudio, te recomiendo comunicarte "
-            "directamente con la clínica. ¿En qué puedo ayudarte con texto? 😊",
-        )
+        epigrafe = (msg_data.get(message_type) or {}).get("caption") or ""
+        background_tasks.add_task(_avisar_archivo, remote_jid, message_type, epigrafe)
         return {"status": "replied_unsupported_media"}
     elif message_type == "sticker":
         # Stickers — ignorar silenciosamente (no aportan info)
@@ -437,6 +435,58 @@ async def ycloud_webhook(request: Request, background_tasks: BackgroundTasks):
 
     logger.warning(f"⚠️ Tipo de mensaje no soportado: {message_type}")
     return {"status": "ignored_unsupported_type"}
+
+_NOMBRE_ARCHIVO = {"image": "una foto", "video": "un video", "document": "un documento"}
+
+AVISO_ARCHIVO = (
+    "¡Gracias! 😊 Por acá no puedo ver fotos, videos ni documentos (audios y mensajes sí). "
+    "Puedo ayudarte a *sacar, confirmar, cambiar o cancelar un turno* y con dudas de obras "
+    "sociales, horarios y dirección. Si lo que mandaste es un estudio, una orden o una receta, "
+    "le paso tu consulta a la secretaria para que lo vea y te responde por este mismo chat 🙏"
+)
+HORAS_ENTRE_AVISOS_DE_ARCHIVO = 12
+
+
+async def _avisar_archivo(remote_jid: str, tipo: str, epigrafe: str = ""):
+    """Foto, video o documento del paciente.
+
+    Chats reales 30/11: el aviso viejo ("comunicate directamente con la
+    clínica") salía solo, sin contexto y a veces dos veces seguidas. Ahora:
+    - el archivo queda como caso en la bandeja para que la secretaria lo vea;
+    - el aviso sale una sola vez cada 12 h por chat y queda en el historial
+      (así su eco tampoco se confunde con una persona escribiendo);
+    - si la secretaria atendió este chat hace poco, no se avisa nada: el
+      archivo seguramente es para ella.
+    """
+    from backend.models.derivacion import MotivoDerivacion
+    from backend.services.derivaciones import crear_derivacion
+    db = SessionLocal()
+    try:
+        session = get_or_create_session(db, remote_jid)
+        que = _NOMBRE_ARCHIVO.get(tipo, "un archivo")
+        resumen = f"Mandó {que}" + (f" con el texto: «{epigrafe.strip()[:300]}»" if epigrafe.strip() else " (sin texto)")
+        save_message(db, session.id, MessageRole.user, f"[{resumen}]")
+        crear_derivacion(db, remote_jid, MotivoDerivacion.otro,
+                         resumen + ". Mirá el archivo en WhatsApp.")
+        if gestion_humana_reciente(db, session.id):
+            logger.info("📎 Archivo en un chat que atiende la secretaria: sin aviso automático.")
+            return
+        corte = datetime.utcnow() - timedelta(hours=HORAS_ENTRE_AVISOS_DE_ARCHIVO)
+        ya_avisado = db.query(ChatMessage).filter(
+            ChatMessage.session_id == session.id,
+            ChatMessage.role == MessageRole.assistant,
+            ChatMessage.content == AVISO_ARCHIVO,
+            ChatMessage.created_at >= corte,
+        ).first()
+        if ya_avisado:
+            return
+        save_message(db, session.id, MessageRole.assistant, AVISO_ARCHIVO)
+        await send_whatsapp_message(remote_jid, AVISO_ARCHIVO)
+    except Exception as e:
+        logger.error(f"Error avisando archivo: {e}", exc_info=True)
+    finally:
+        db.close()
+
 
 def _cargar_estado(session) -> dict:
     """Datos que el paciente ya dio en esta conversación.
@@ -593,6 +643,64 @@ _PEDIDOS_DE_HUMANO = (
 def _pide_humano(texto: str) -> bool:
     t = (texto or "").lower()
     return any(f in t for f in _PEDIDOS_DE_HUMANO)
+
+
+# ── Paso a la secretaria (bandeja "Necesita atención") ───────────────────────
+# 30/11/2026: el único teléfono del consultorio es este mismo WhatsApp, así que
+# "llamá al consultorio" no tenía salida. Toda respuesta que diga la frase de
+# paso deja (o actualiza) un caso en la bandeja del panel: la promesa siempre
+# tiene una fila detrás, la arme el guion, el agente o este archivo.
+
+TEXTO_YA_PASADO = (
+    "Ya le pasé tu consulta a la secretaria 😊 Te responde por este mismo chat apenas "
+    "pueda. Si mientras tanto necesitás otra cosa (sacar, cambiar o cancelar un turno), decime."
+)
+
+
+def _motivo_del_paso(textos: list[str], respuesta: str):
+    from backend.models.derivacion import MotivoDerivacion
+    t = " ".join(textos).lower()
+    if _pide_humano(t):
+        return MotivoDerivacion.pedido_de_persona
+    if re.search(r"urgen|dolor|hinchad|sangr|no aguanto|flem", t):
+        return MotivoDerivacion.clinico
+    if re.search(r"\bturno\b", t + " " + respuesta.lower()) and re.search(r"ten[ií]a|tengo|reprogram|cambiar|cancel|mover", t):
+        return MotivoDerivacion.identidad
+    if re.search(r"precio|cuanto sale|cuánto sale|cuesta|valor|presupuesto", t):
+        return MotivoDerivacion.dato_faltante
+    return MotivoDerivacion.otro
+
+
+def _resumen_para_secretaria(textos: list[str]) -> str:
+    """Lo que dijo el paciente en sus palabras (las últimas partes)."""
+    limpios = [x.replace("[Audio Transcrito]: ", "🎙️ ").strip() for x in textos if x and x.strip()]
+    return " / ".join(limpios[-4:])[:600] or "Escribió y el asistente no pudo resolverlo."
+
+
+def registrar_paso_a_secretaria(db: Session, remote_jid: str, textos: list[str],
+                                respuesta: str, desde: datetime | None = None,
+                                motivo=None, resumen: str | None = None) -> str:
+    """Asegura el caso en la bandeja y devuelve el texto final a mandar.
+
+    Si ya había un caso abierto de ANTES de este mensaje, no se repite el
+    párrafo entero: se le recuerda que ya está pasado (chat real 30/11: el
+    paciente recibía dos respuestas distintas seguidas).
+    """
+    from backend.services.derivaciones import crear_derivacion, pendiente_de
+    try:
+        previa = pendiente_de(db, remote_jid)
+        repetida = bool(previa and desde and previa.created_at and previa.created_at < desde)
+        crear_derivacion(db, remote_jid, motivo or _motivo_del_paso(textos, respuesta),
+                         resumen or _resumen_para_secretaria(textos))
+        return TEXTO_YA_PASADO if repetida else respuesta
+    except Exception as e:
+        logger.error("No se pudo registrar el paso a la secretaria: %s", e, exc_info=True)
+        return respuesta
+
+
+def es_paso_a_secretaria(texto: str) -> bool:
+    from bot.tools.appointment_tools import FRASE_PASO_SECRETARIA
+    return FRASE_PASO_SECRETARIA in (texto or "").lower()
 
 
 # ── Garantías por código sobre lo que responde el modelo ─────────────────────
@@ -915,23 +1023,24 @@ SALIDA_DE_LOOP = None  # se arma al enviar, con el teléfono actual
 
 
 def _mensaje_llamar(motivo_corto: str = "") -> str:
-    from bot.tools.appointment_tools import telefono_consultorio
-    tel = telefono_consultorio()
-    base = (
-        f"Para eso necesitás hablar por teléfono con el consultorio. "
-        f"Podés llamar al *{tel}* y te atienden directamente."
-    )
+    from bot.tools.appointment_tools import texto_paso_secretaria
     if motivo_corto:
-        return f"Perdón, me parece que no nos estamos entendiendo. 🙏\n{base}"
-    return base
+        return texto_paso_secretaria("Perdón, me parece que no nos estamos entendiendo 🙏")
+    return texto_paso_secretaria()
 
 
 def _mensaje_pide_humano() -> str:
-    from bot.tools.appointment_tools import telefono_consultorio
-    return (
-        f"Dale. Para hablar con alguien del equipo, llamá al consultorio al "
-        f"*{telefono_consultorio()}*. Ahí te atienden."
-    )
+    from bot.tools.appointment_tools import texto_paso_secretaria
+    return texto_paso_secretaria("¡Dale! 😊")
+
+
+def _respuesta_a_saludo() -> str:
+    from backend.services.appointment_service import get_clinic_now
+    from bot.ai_agent import saludo_segun_hora
+    saludo = saludo_segun_hora(get_clinic_now().hour)[0]
+    return (f"¡{saludo.capitalize()}! 😊 Soy el asistente de Silprodent. Te puedo ayudar a "
+            "*sacar, confirmar, cambiar o cancelar un turno*, y con dudas de obras sociales, "
+            "horarios y dirección. ¿Qué necesitás?")
 
 
 def _respuesta_ofrece(texto: str, opciones: list) -> list:
@@ -968,10 +1077,14 @@ async def _responder(remote_jid: str, texto: str, publicadas: dict | None):
 
     # Con una sola opcion una lista es mas incomoda que el texto.
     if len(ofrecidas) >= 2:
+        descripciones = None
+        if publicadas.get("descripciones") and ofrecidas == opciones:
+            descripciones = publicadas["descripciones"]
         return await send_whatsapp_list(
             remote_jid, texto, ofrecidas,
             boton=publicadas.get("boton") or "Elegir horario",
             titulo=publicadas.get("titulo") or "Horarios disponibles",
+            descripciones=descripciones,
         )
     return await send_whatsapp_message(remote_jid, texto)
 
@@ -1075,6 +1188,7 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
     
     async with user_locks[remote_jid]:
         db = SessionLocal()
+        inicio_turno = datetime.utcnow()
         try:
             session = get_or_create_session(db, remote_jid)
 
@@ -1138,10 +1252,16 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
             # El paciente pide hablar con alguien: el bot se corre e indica llamar.
             # No hay bandeja ni promesa de que alguien escriba de vuelta.
             if _pide_humano(text):
+                from backend.models.derivacion import MotivoDerivacion
+                respuesta = registrar_paso_a_secretaria(
+                    db, remote_jid, [m["content"] for m in history if m["role"] == "user"] + (partes or [text]),
+                    _mensaje_pide_humano(), desde=inicio_turno,
+                    motivo=MotivoDerivacion.pedido_de_persona)
                 session.paused_until = datetime.utcnow() + timedelta(minutes=_minutos_de_pausa())
                 db.commit()
                 logger.info(f"🙋 {remote_jid} pidió hablar con una persona.")
-                await send_whatsapp_message(remote_jid, _mensaje_pide_humano())
+                save_message(db, session.id, MessageRole.assistant, respuesta)
+                await send_whatsapp_message(remote_jid, respuesta)
                 return
 
             # Aviso de demora / "vamos en camino": no abrir una admisión nueva.
@@ -1166,6 +1286,17 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
                 or (_CLAVE_TURNO not in estado_previo and "?" not in ultima_del_bot)
             ):
                 response = "¡De nada! Cualquier cosa, escribime. 😊"
+                save_message(db, session.id, MessageRole.assistant, response)
+                await send_whatsapp_message(remote_jid, response)
+                return
+
+            # Solo un saludo y ningún pedido abierto: se contesta por código.
+            # Chat real 30/11: "Buen dia" llegó a la IA y lo buscó como obra
+            # social ("No trabajamos con una obra social que empiece así").
+            from bot.flujo_turno import CLAVE_PREVIO as _CLAVE_PREVIO, es_solo_saludo
+            if es_solo_saludo(text) and _CLAVE_TURNO not in estado_previo \
+                    and _CLAVE_PREVIO not in estado_previo:
+                response = _respuesta_a_saludo()
                 save_message(db, session.id, MessageRole.assistant, response)
                 await send_whatsapp_message(remote_jid, response)
                 return
@@ -1274,6 +1405,13 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
                 )
                 return
 
+            if es_paso_a_secretaria(response):
+                dichos_ahora = [m["content"] for m in history if m["role"] == "user"][-3:] + (partes or [text])
+                response = registrar_paso_a_secretaria(db, remote_jid, dichos_ahora, response,
+                                                       desde=inicio_turno)
+                if response == TEXTO_YA_PASADO:
+                    opciones = None
+
             save_message(db, session.id, MessageRole.assistant, response)
             await _responder(remote_jid, response, opciones)
 
@@ -1290,13 +1428,13 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
             # ANTES de llegar al chequeo de pausa, este mensaje se colaba igual
             # con el bot apagado.
             if not bot_silenciado(remote_jid):
-                from bot.tools.appointment_tools import telefono_consultorio
-                await send_whatsapp_message(
-                    remote_jid,
-                    "Perdón, tuve un problema para procesar tu mensaje. 🙏 Probá de "
-                    "nuevo en unos minutos o llamá al consultorio al "
-                    f"*{telefono_consultorio()}*.",
-                )
+                from bot.tools.appointment_tools import texto_paso_secretaria
+                aviso = texto_paso_secretaria("Perdón, tuve un problema para procesar tu mensaje 🙏")
+                try:
+                    aviso = registrar_paso_a_secretaria(db, remote_jid, partes or [text], aviso)
+                except Exception:
+                    pass
+                await send_whatsapp_message(remote_jid, aviso)
         finally:
             db.close()
 

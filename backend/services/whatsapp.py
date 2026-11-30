@@ -193,6 +193,7 @@ TIMEOUT_YCLOUD = 20.0
 MAX_FILAS_LISTA = 10
 MAX_BOTONES = 3
 MAX_TITULO = 20
+MAX_DESCRIPCION = 72   # límite de WhatsApp para la descripción de una fila
 
 
 async def _enviar_interactivo(number: str, payload_interactivo: dict, texto_fallback: str) -> bool:
@@ -264,11 +265,17 @@ async def _enviar_interactivo(number: str, payload_interactivo: dict, texto_fall
 
 
 async def send_whatsapp_list(number: str, cuerpo: str, opciones: list[str],
-                             boton: str = "Ver opciones", titulo: str | None = None) -> bool:
-    """Lista tocable de una sola sección. `opciones` son los textos a elegir."""
+                             boton: str = "Ver opciones", titulo: str | None = None,
+                             descripciones: list[str] | None = None) -> bool:
+    """Lista tocable de una sola sección. `opciones` son los textos a elegir;
+    `descripciones`, el texto chico opcional debajo de cada una."""
     filas = []
     for i, op in enumerate(opciones[:MAX_FILAS_LISTA]):
-        filas.append({"id": f"op_{i}", "title": str(op)[:MAX_TITULO]})
+        fila = {"id": f"op_{i}", "title": str(op)[:MAX_TITULO]}
+        desc = (descripciones or [])[i] if i < len(descripciones or []) else None
+        if desc:
+            fila["description"] = str(desc)[:MAX_DESCRIPCION]
+        filas.append(fila)
     if len(opciones) > MAX_FILAS_LISTA:
         logger.warning(f"Lista recortada de {len(opciones)} a {MAX_FILAS_LISTA} opciones")
     if not filas:

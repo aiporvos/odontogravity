@@ -942,6 +942,90 @@ def bot_verificar_obra_social(data: dict = Body(...), db: Session = Depends(get_
     }
 
 
+class BotTurnoDelDiaRequest(BaseModel):
+    fecha: str                      # YYYY-MM-DD
+    hora: Optional[str] = None      # HH:MM
+    nombre: str                     # nombre y apellido que dijo el paciente
+    requester_phone: Optional[str] = None
+
+
+def _palabras_nombre(texto: str) -> set[str]:
+    import unicodedata
+    t = unicodedata.normalize("NFD", texto or "")
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
+    return {w for w in re.findall(r"[a-zñ]+", t) if len(w) > 1}
+
+
+def _mismo_nombre(dicho: str, paciente: Patient) -> bool:
+    """Coincide el apellido y, si lo dijo, también el nombre."""
+    dichas = _palabras_nombre(dicho)
+    apellido = _palabras_nombre(paciente.last_name)
+    nombre = _palabras_nombre(paciente.first_name)
+    if not apellido or not (apellido & dichas):
+        return False
+    resto = dichas - apellido
+    return not resto or bool(resto & nombre)
+
+
+@router.post("/turno-del-dia", dependencies=[Depends(verify_bot_key)])
+def bot_turno_del_dia(data: BotTurnoDelDiaRequest, db: Session = Depends(get_db)):
+    """El paciente dice que tiene turno, pero no aparece con su número.
+
+    Pedido de Claudio (30/11/2026): muchos turnos los carga la secretaria desde
+    la agenda de papel, sin teléfono. Se busca en la agenda de ESE día (y hora)
+    a la persona que dice ser, por apellido y nombre. Nunca se devuelven nombres
+    ni turnos de otros: el paciente dice quién es y el sistema solo confirma si
+    coincide.
+
+    Si coincide uno solo y la ficha no tiene teléfono, se le carga este número
+    (así puede confirmar, cambiar o cancelar). Si la ficha ya tiene OTRO
+    teléfono, no se toca nada: lo resuelve la secretaria.
+    """
+    from datetime import date as _date
+    from backend.services.whatsapp import normalize_to_e164
+    try:
+        dia = _date.fromisoformat(data.fecha[:10])
+    except ValueError:
+        return {"estado": "no_encontrado"}
+    desde = datetime.combine(dia, datetime.min.time())
+    q = db.query(Appointment).filter(
+        Appointment.is_deleted == False,  # noqa: E712
+        Appointment.status.in_([AppointmentStatus.pending, AppointmentStatus.confirmed]),
+        Appointment.start_time >= desde,
+        Appointment.start_time < desde + timedelta(days=1),
+    )
+    del_dia = q.all()
+    if data.hora:
+        a_esa_hora = [a for a in del_dia if a.start_time.strftime("%H:%M") == data.hora[:5]]
+        del_dia = a_esa_hora or del_dia
+    coinciden = [a for a in del_dia if a.patient and _mismo_nombre(data.nombre, a.patient)]
+    if not coinciden:
+        return {"estado": "no_encontrado"}
+    if len({a.id for a in coinciden}) > 1:
+        return {"estado": "varios"}
+    a = coinciden[0]
+    p = a.patient
+    tel = normalize_to_e164(data.requester_phone or "")
+    d_req = "".join(filter(str.isdigit, tel))[-10:]
+    d_ficha = "".join(filter(str.isdigit, p.phone or ""))[-10:]
+    if d_ficha and d_req and d_ficha != d_req:
+        logger.info("Turno del día: coincide el nombre pero la ficha tiene otro teléfono")
+        return {"estado": "otro_telefono"}
+    if not d_ficha and tel:
+        p.phone = tel
+        db.commit()
+        logger.info("Turno del día: se cargó el teléfono en una ficha que no tenía (%s)", _ofuscar(tel))
+    return {"estado": "asociado", "turno": {
+        "id": str(a.id),
+        "date": str(a.start_time),
+        "status": a.status.value,
+        "reason": a.reason,
+        "location": a.location,
+        "professional": a.professional.full_name if a.professional else "?",
+        "paciente": f"{p.first_name} {p.last_name}".strip(),
+    }}
+
+
 class BotDerivarRequest(BaseModel):
     motivo: str
     resumen: str

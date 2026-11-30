@@ -41,7 +41,7 @@ def test_el_rescate_corre_fuera_del_event_loop(db, monkeypatch):
     async def escenario():
         hilos["loop"] = threading.get_ident()
         latido = asyncio.create_task(corazon())
-        await er.handle_text_message("5492605550999@s.whatsapp.net", "hola")
+        await er.handle_text_message("5492605550999@s.whatsapp.net", "hola, una consulta")
         hilos["fin"] = True
         await latido
 

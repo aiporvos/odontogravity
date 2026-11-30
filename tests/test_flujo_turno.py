@@ -285,7 +285,7 @@ def test_cancelar_en_medio_lo_toma_el_guion(consultorio, paciente, monkeypatch):
     c.dice("quiero sacarme una muela", intencion="sacar_turno", motivo="Extracción")
     t = c.dice("quiero cancelar mi turno", intencion="cancelar_turno")
     assert flujo_turno.CLAVE not in c.estado
-    assert "¿Qué día tenías el turno?" in t
+    assert "¿Qué día y a qué hora tenías el turno?" in t
 
 
 def test_un_saludo_no_arranca_el_guion(consultorio, monkeypatch):
@@ -330,7 +330,7 @@ def test_tres_veces_lo_mismo_manda_a_llamar(consultorio, paciente, monkeypatch):
     t2 = c.dice("mmm")
     assert t2.startswith("Perdón, no te entendí bien")
     t3 = c.dice("eh")
-    assert "llamá al consultorio" in t3
+    assert "le paso tu consulta a la secretaria" in t3 and "2604" not in t3
     assert flujo_turno.CLAVE not in c.estado
 
 

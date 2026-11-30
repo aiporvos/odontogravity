@@ -118,11 +118,18 @@ def test_11_hacelo_sin_obra_social_pasa_a_particular_y_rebusca(monkeypatch):
     assert "jueves 3 de diciembre" in texto
 
 
-def test_12_boton_llamar_cierra_con_el_telefono(monkeypatch):
+import pytest as _pt
+
+
+@_pt.mark.parametrize("boton", ["Llamar", "Hablar con alguien"])
+def test_12_boton_hablar_con_alguien_pasa_a_la_secretaria(monkeypatch, boton):
+    """30/11: "Llamar" mandaba al mismo WhatsApp del bot. Ahora pasa a la
+    secretaria (el botón viejo sigue andando en chats abiertos)."""
     t = {"motivo": "Ortodoncia", "obra_social": "OSEP", "esperando": "sin_cupo"}
-    flujo_turno._incorporar(t, {}, "Llamar", None)
+    flujo_turno._incorporar(t, {}, boton, None)
     texto, _ = flujo_turno._siguiente_paso(t, TEL_NUEVO, [])
-    assert "llamá al consultorio" in texto and t["terminado"]
+    assert "le paso tu consulta a la secretaria" in texto and t["terminado"]
+    assert "2604" not in texto
 
 
 def test_11_frases_de_particular():
@@ -263,7 +270,7 @@ def test_10_dia_que_no_coincide_manda_a_llamar_sin_duplicar(clinica_completa, pa
                dia=f"{otro.day}/{otro.month}")
     assert "El único que tenés" in t
     t = c.dice("No", respuesta_si_no="no")
-    assert "llamá al consultorio" in t and "repetido" in t
+    assert "le paso tu consulta a la secretaria" in t and "repetido" in t
     assert len(_turnos(clinica_completa)) == 1
 
 
@@ -279,9 +286,12 @@ def test_7_ya_tenia_turno_en_medio_del_pedido_no_pide_motivo(clinica_completa, p
 def test_10_numero_sin_ficha_pregunta_el_dia_y_despues_llamar(clinica_completa, monkeypatch):
     c = Charla(monkeypatch, TEL_NUEVO)
     t = c.dice("ya tenía turno", intencion="ya_tengo_turno")
-    assert "¿Qué día tenías el turno?" in t
+    assert "¿Qué día y a qué hora tenías el turno?" in t
     t = c.dice("el jueves 26", dia="el jueves 26")
-    assert "llamá al consultorio" in t and "repetido" in t
+    assert "nombre y apellido" in t
+    t = c.dice("Ana Gómez", nombre="Ana", apellido="Gómez")
+    assert "le paso tu consulta a la secretaria" in t and "repetido" in t
+    assert "jueves 26" in t, "La secretaria tiene que saber de qué turno se habla"
 
 
 def test_prueba_real_turno_en_ficha_con_otro_formato_de_telefono(clinica_completa, paciente, monkeypatch):
@@ -477,9 +487,9 @@ def test_despues_de_mandar_a_llamar_no_pregunta_en_circulo(clinica_completa, pac
     c = Charla(monkeypatch, TEL_CLAUDIO)
     c.dice("tenía turno el 15/12", intencion="ya_tengo_turno", dia="15/12")
     t = c.dice("No, era el 15/12", respuesta_si_no="no", dia="15/12")
-    assert "llamá al consultorio" in t
+    assert "le paso tu consulta a la secretaria" in t
     t = c.dice("pero no quiero llamar, ya tenía turno", intencion="ya_tengo_turno")
-    assert "llamar" in t and "¿Qué día" not in t
+    assert "secretaria" in t and "¿Qué día" not in t
 
 
 def test_hijo_de_8_anios_es_odontopediatria(clinica_completa, paciente, monkeypatch):
@@ -555,7 +565,8 @@ def test_sim_insiste_hoy_no_da_vueltas(clinica_completa, paciente, monkeypatch):
     c.dice("Para mí"); c.dice("Sí")
     hoy = date.today()
     respuestas = [c.dice(f"necesito hoy {i}", dia="hoy", quiere_otro_dia=True) for i in range(4)]
-    assert any("sobreturno" in r for r in respuestas)
+    assert any("secretaria" in r for r in respuestas)
+    assert not any("2604" in r for r in respuestas)
     assert sum(r.startswith("Perdón, no te entendí") for r in respuestas) <= 1
 
 
@@ -669,8 +680,10 @@ def test_oferta_explica_como_elegir(clinica_completa, monkeypatch):
     t = c.dice("Julián Pereyra", nombre="Julián", apellido="Pereyra")
     slots = c.estado["turno"]["oferta"]["slots"]
     assert "Horarios libres:" in t and f"1️⃣ {slots[0]}" in t and "Respondé con el *número*" in t
-    # Botones: los dos más cercanos + "Otro día".
-    assert c.opciones == slots[:2] + [flujo_turno.BOTON_OTRO_DIA]
+    assert "*Ver horarios*" in t
+    # 30/11: lista con el botón "Ver horarios": cada fila es una hora y abajo
+    # el día y el profesional; al final "Otro día".
+    assert c.opciones == slots + [flujo_turno.BOTON_OTRO_DIA]
 
 
 

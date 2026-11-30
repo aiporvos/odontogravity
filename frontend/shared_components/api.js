@@ -162,6 +162,9 @@ const API = {
     resolverDerivacion(id, datos) {
         return this.post(`/clinic/derivaciones/${id}/resolver`, datos);
     },
+    tomarDerivacion(id) {
+        return this.post(`/clinic/derivaciones/${id}/tomar`, {});
+    },
     getPatient(id) { return this.get(`/clinic/patients/${id}`); },
     createPatient(data) { return this.post('/clinic/patients', data); },
     updatePatient(id, data) { return this.put(`/clinic/patients/${id}`, data); },

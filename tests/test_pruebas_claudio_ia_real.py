@@ -121,8 +121,11 @@ def test_4_ya_tenia_turno_dia_equivocado_y_pegado(clinica_completa, paciente):
 def test_5_dia_que_no_existe(clinica_completa, paciente):
     c = Real()
     t = c.dice("Hola, mi turno del 15 de diciembre")
+    assert "nombre y apellido" in t
+    t = c.dice("Claudio Luna")
+    assert "le paso tu consulta a la secretaria" in t and "2604" not in t
     t = c.dice("sí, el 15 de diciembre"); _ver(c)
-    assert "llamá al consultorio" in t and _turnos(clinica_completa) == []
+    assert "secretaria" in t and "para vos" not in t and _turnos(clinica_completa) == []
 
 
 def test_6_pedido_trabado(clinica_completa, paciente):
@@ -139,3 +142,51 @@ def test_7_elige_por_numero(clinica_completa, paciente):
     slots = c.estado["turno"]["oferta"]["slots"]
     t = c.dice("3"); _ver(c)
     assert t.startswith("¡Listo") and slots[2] in t, t
+
+
+# ── Chats reales del 27-30/11 (sin nombres) ─────────────────────────────────
+
+def test_8_reprogramar_turno_no_cargado_pasa_a_secretaria(clinica_completa, paciente):
+    c = Real()
+    t = c.dice("Buen día quería saber si puedo reprogramar mi turno con el dr silvestro. "
+               "Tengo turno para el 2 de dic. Necesito reprogramar al menos una semana")
+    assert "nombre y apellido" in t and "¿Qué día" not in t
+    t = c.dice("Ana Gómez"); _ver(c)
+    assert "le paso tu consulta a la secretaria" in t
+    assert "2604" not in t and _turnos(clinica_completa) == []
+
+
+def test_9_hoy_tengo_colocacion_no_es_turno_nuevo(clinica_completa, paciente):
+    c = Real()
+    t = c.dice("Hoy tengo colocación de brackets a las 10:30"); _ver(c)
+    assert "para qué" not in t.lower() and "nombre y apellido" in t
+    assert _turnos(clinica_completa) == []
+
+
+def test_10_saludo_en_medio_del_pedido_no_es_obra_social(clinica_completa, paciente):
+    c = Real()
+    c.dice("Hola, quiero un turno"); c.dice("Para mí")
+    t = c.dice("Buen dia"); _ver(c)
+    assert "No trabajamos" not in t and "Sigamos con tu turno" in t
+
+
+def test_11_turno_cargado_sin_telefono(clinica_completa, paciente):
+    """Lo cargó la secretaria sin teléfono: se busca por día y nombre."""
+    from tests.test_pedido_unificado_24_11 import _dia
+    c0 = Real()
+    c0.dice("Hola, quiero un turno"); c0.dice("Para mí"); c0.dice("Sí")
+    c0.dice("para sacarme una muela"); c0.dice("1")
+    (turno,) = _turnos(clinica_completa)
+    turno.patient.phone = None
+    clinica_completa.commit()
+    import tests.test_pruebas_claudio_ia_real as m
+    viejo = m.TEL_CLAUDIO
+    m.TEL_CLAUDIO = "5492605550123"
+    try:
+        c = Real()
+        t = c.dice(f"Hola, tengo turno el {_dia(turno)} a las {turno.start_time.strftime('%H:%M')} y lo quiero cancelar")
+        assert "nombre y apellido" in t
+        t = c.dice("Claudio Luna"); _ver(c)
+        assert "cancelo" in t.lower()
+    finally:
+        m.TEL_CLAUDIO = viejo

@@ -94,12 +94,21 @@ def test_no_confunde_pedido_con_demora(mensaje):
     assert es_aviso_de_demora(mensaje) is False
 
 
-def test_indicar_llamar_no_crea_derivacion():
-    from bot.tools.appointment_tools import indicar_llamar_consultorio
-    r = indicar_llamar_consultorio("clinico", "le duele una muela")
+def test_pasar_a_secretaria_no_da_telefono(monkeypatch):
+    """30/11: el único teléfono es el mismo WhatsApp del bot. La salida deja
+    el caso en la bandeja y nunca manda a llamar."""
+    from bot.tools import appointment_tools as at
+
+    class _R:
+        status_code = 200
+
+    llamadas = []
+    monkeypatch.setattr(at.httpx, "post", lambda url, **kw: llamadas.append((url, kw)) or _R())
+    r = at.indicar_llamar_consultorio("clinico", "le duele una muela")
     assert r.startswith("✅")
-    assert "2604" in r or "llamar" in r.lower()
-    assert "anotada" not in r.lower() or "PROHIBIDO" in r
+    assert llamadas and llamadas[0][0].endswith("/api/bot/derivar")
+    assert at.FRASE_PASO_SECRETARIA in r
+    assert "2604" not in r
 
 
 # ── Simulación con IA real, 22/10: despedidas con fórmulas de cortesía ──────

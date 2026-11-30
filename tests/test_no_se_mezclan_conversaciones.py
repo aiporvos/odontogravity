@@ -57,7 +57,7 @@ def test_el_estado_vence_junto_con_el_historial(db, monkeypatch):
     db.commit()
     _mensaje_viejo(db, session, MessageRole.user, "quiero turno", timedelta(days=7))
 
-    asyncio.run(er.handle_text_message(JID, "hola"))
+    asyncio.run(er.handle_text_message(JID, "hola, una consulta"))
 
     assert visto["estado"] == {}, "Arrastró datos de una charla de hace una semana"
 

@@ -243,34 +243,102 @@ def soft_delete_patient(patient_id: UUID, db: Session = Depends(get_db)):
 # ═══════════════════════════════════════════════════════
 @router.get("/derivaciones")
 def listar_derivaciones(incluir_resueltas: bool = False, db: Session = Depends(get_db)):
-    """Lo que el bot no pudo resolver y espera a recepción."""
+    """Bandeja "Necesita atención": lo que el bot no pudo resolver solo.
+
+    Por cada caso se dice también si el bot está callado en ese chat y si la
+    secretaria ya escribió en WhatsApp después de que se abrió el caso.
+    """
     from backend.models.derivacion import Derivacion, EstadoDerivacion
+    from backend.models.chat_session import ChatSession, ChatMessage, MessageRole
+    from backend.routers.bot_routes import buscar_pacientes_por_telefono
 
     query = db.query(Derivacion).filter(Derivacion.is_deleted == False)  # noqa: E712
     if not incluir_resueltas:
         query = query.filter(Derivacion.estado == EstadoDerivacion.pendiente)
 
-    return [{
-        "id": str(d.id),
-        "telefono": d.telefono,
-        "motivo": d.motivo.value,
-        "resumen": d.resumen,
-        "datos_aportados": d.datos_aportados,
-        "estado": d.estado.value,
-        "created_at": d.created_at.isoformat() if d.created_at else None,
-        "resuelta_por": d.resuelta_por,
-        "nota_de_cierre": d.nota_de_cierre,
-    } for d in query.order_by(Derivacion.created_at.desc()).limit(200).all()]
+    ahora = datetime.utcnow()
+    filas, nombres = [], {}
+    for d in query.order_by(Derivacion.created_at.desc()).limit(200).all():
+        sesion = db.query(ChatSession).filter(ChatSession.platform_user_id == d.remote_jid).first()
+        pausado = sesion.paused_until if sesion and sesion.paused_until and sesion.paused_until > ahora else None
+        respondida = False
+        if sesion and d.created_at:
+            respondida = db.query(ChatMessage).filter(
+                ChatMessage.session_id == sesion.id,
+                ChatMessage.role == MessageRole.system,
+                ChatMessage.content == "[gestion_humana]",
+                ChatMessage.created_at >= d.created_at,
+            ).first() is not None
+        # Solo para los pendientes (lo que se mira), una vez por teléfono.
+        if d.estado == EstadoDerivacion.pendiente and d.telefono not in nombres:
+            try:
+                pacientes = buscar_pacientes_por_telefono(db, d.telefono)
+                nombres[d.telefono] = " / ".join(
+                    f"{p.first_name} {p.last_name}".strip() for p in pacientes[:2]) or None
+            except Exception:
+                nombres[d.telefono] = None
+        nombre = nombres.get(d.telefono)
+        filas.append({
+            "id": str(d.id),
+            "telefono": d.telefono,
+            "paciente": nombre,
+            "motivo": d.motivo.value,
+            "resumen": d.resumen,
+            "datos_aportados": d.datos_aportados,
+            "estado": d.estado.value,
+            "created_at": d.created_at.isoformat() if d.created_at else None,
+            "resuelta_por": d.resuelta_por,
+            "nota_de_cierre": d.nota_de_cierre,
+            "bot_pausado_hasta": pausado.isoformat() if pausado else None,
+            "respondida_en_whatsapp": respondida,
+        })
+    return filas
+
+
+def _sesion_de_derivacion(db: Session, derivacion_id: UUID):
+    from backend.models.derivacion import Derivacion
+    from backend.models.chat_session import ChatSession
+    d = db.query(Derivacion).filter(Derivacion.id == derivacion_id).first()
+    if not d:
+        raise HTTPException(404, "Derivación no encontrada")
+    sesion = db.query(ChatSession).filter(ChatSession.platform_user_id == d.remote_jid).first()
+    return d, sesion
+
+
+@router.post("/derivaciones/{derivacion_id}/tomar")
+def tomar_derivacion(derivacion_id: UUID, datos: dict = Body(default={}),
+                     db: Session = Depends(get_db)):
+    """La secretaria toma el chat: el bot se calla ahí hasta que lo devuelva
+    (o vence solo, igual que cuando ella escribe desde WhatsApp)."""
+    from datetime import timedelta
+    from backend.services.config import get_config
+    _d, sesion = _sesion_de_derivacion(db, derivacion_id)
+    if not sesion:
+        raise HTTPException(404, "Ese chat todavía no tiene conversación con el bot")
+    try:
+        minutos = max(1, int((get_config("MINUTOS_PAUSA_HUMANA", "480") or "480").strip()))
+    except (TypeError, ValueError):
+        minutos = 480
+    sesion.paused_until = datetime.utcnow() + timedelta(minutes=minutos)
+    db.commit()
+    return {"status": "ok", "bot_pausado_hasta": sesion.paused_until.isoformat()}
 
 
 @router.post("/derivaciones/{derivacion_id}/resolver")
 def resolver_derivacion(derivacion_id: UUID, datos: dict = Body(default={}),
                         db: Session = Depends(get_db)):
+    """Listo. Con `devolver_al_bot` (por defecto sí) el bot vuelve a contestar
+    en ese chat y arranca limpio, sin el pedido viejo a medias."""
     from backend.services.derivaciones import resolver
 
+    _d, sesion = _sesion_de_derivacion(db, derivacion_id)
     d = resolver(db, derivacion_id, por=datos.get("por"), nota=datos.get("nota"))
     if not d:
         raise HTTPException(404, "Derivación no encontrada")
+    if sesion and datos.get("devolver_al_bot", True):
+        sesion.paused_until = None
+        sesion.context_data = None
+        db.commit()
     return {"status": "ok"}
 
 

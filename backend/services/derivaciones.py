@@ -15,8 +15,10 @@ from backend.models.derivacion import (
 
 logger = logging.getLogger(__name__)
 
-# Dos mensajes seguidos sobre lo mismo no son dos casos para recepcion.
-VENTANA_ANTI_REPETIDO = timedelta(hours=6)
+# Un chat = una tarjeta: lo que el paciente agrega dentro de este plazo
+# actualiza el caso abierto en vez de apilar otro (30/11: antes se miraba
+# también el motivo y un mismo chat podía quedar repetido en la bandeja).
+VENTANA_ANTI_REPETIDO = timedelta(hours=24)
 
 
 def crear_derivacion(db: Session, remote_jid: str, motivo: MotivoDerivacion,
@@ -29,18 +31,15 @@ def crear_derivacion(db: Session, remote_jid: str, motivo: MotivoDerivacion,
     evitar.
     """
     try:
-        repetida = db.query(Derivacion).filter(
-            Derivacion.remote_jid == remote_jid,
-            Derivacion.motivo == motivo,
-            Derivacion.estado == EstadoDerivacion.pendiente,
-            Derivacion.is_deleted == False,  # noqa: E712
-            Derivacion.created_at >= datetime.utcnow() - VENTANA_ANTI_REPETIDO,
-        ).first()
+        repetida = pendiente_de(db, remote_jid)
         if repetida:
-            # Se actualiza con lo ultimo que dijo, en vez de apilar casos.
+            # Se actualiza con lo ultimo que dijo, en vez de apilar casos. Un
+            # motivo concreto pisa a "otro"; uno clinico no se pierde.
             if datos_aportados:
                 repetida.datos_aportados = datos_aportados
-            repetida.resumen = resumen or repetida.resumen
+            repetida.resumen = (resumen or repetida.resumen or "")[:2000]
+            if repetida.motivo in (MotivoDerivacion.otro,) or motivo == MotivoDerivacion.clinico:
+                repetida.motivo = motivo
             db.commit()
             return repetida
 
@@ -60,6 +59,16 @@ def crear_derivacion(db: Session, remote_jid: str, motivo: MotivoDerivacion,
         db.rollback()
         logger.error("❌ No se pudo crear la derivación: %s", e, exc_info=True)
         return None
+
+
+def pendiente_de(db: Session, remote_jid: str) -> Derivacion | None:
+    """El caso abierto y reciente de este chat, si hay."""
+    return db.query(Derivacion).filter(
+        Derivacion.remote_jid == remote_jid,
+        Derivacion.estado == EstadoDerivacion.pendiente,
+        Derivacion.is_deleted == False,  # noqa: E712
+        Derivacion.created_at >= datetime.utcnow() - VENTANA_ANTI_REPETIDO,
+    ).order_by(Derivacion.created_at.desc()).first()
 
 
 def pendientes(db: Session) -> list[Derivacion]:
