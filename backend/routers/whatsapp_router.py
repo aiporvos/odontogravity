@@ -698,9 +698,20 @@ def registrar_paso_a_secretaria(db: Session, remote_jid: str, textos: list[str],
         return respuesta
 
 
+# Cualquier forma de prometer el pase, no solo la frase fija: la respuesta a
+# preguntas sueltas (precios, 30/11) la redacta la IA y decía "Te paso tu
+# consulta a la secretaria…" sin que quedara nada en la bandeja.
+_PROMETE_PASO = re.compile(
+    r"\b(te|le|se (la|lo))\s+(paso|pas[eé])\b[^.!?\n]{0,40}\b(a|con) (la )?secretari[ao]"
+    r"|\b(la )?secretari[ao] te (va a )?(responde|contesta|escribe|avisa)",
+    re.IGNORECASE,
+)
+
+
 def es_paso_a_secretaria(texto: str) -> bool:
     from bot.tools.appointment_tools import FRASE_PASO_SECRETARIA
-    return FRASE_PASO_SECRETARIA in (texto or "").lower()
+    t = texto or ""
+    return FRASE_PASO_SECRETARIA in t.lower() or bool(_PROMETE_PASO.search(t))
 
 
 # ── Garantías por código sobre lo que responde el modelo ─────────────────────

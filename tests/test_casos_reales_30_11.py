@@ -278,3 +278,35 @@ def test_ficha_con_otro_telefono_no_se_toca(clinica_completa, paciente, monkeypa
     assert "le paso tu consulta a la secretaria" in t and "encontré" not in t
     clinica_completa.expire_all()
     assert turno.patient.phone == "+5492604590071"
+
+
+# ── Prueba de Claudio 30/11 12:26: precio de arreglos ───────────────────────
+
+@pytest.mark.parametrize("texto", [
+    "¡Buen día! 😊 Te paso tu consulta a la secretaria y te responde por este mismo chat con los precios de los arreglos.",
+    "Se lo paso a la secretaria, que te contesta por acá.",
+    "La secretaria te responde por este mismo chat.",
+    "Ya le pasé tu consulta a la secretaria 😊",
+])
+def test_cualquier_promesa_de_pase_se_reconoce(texto):
+    assert er.es_paso_a_secretaria(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "¿Tenés obra social o es particular?",
+    "Los turnos los da la secretaria del consultorio en horario de atención.",
+])
+def test_lo_demas_no_es_pase(texto):
+    assert not er.es_paso_a_secretaria(texto)
+
+
+def test_precio_contestado_por_la_ia_deja_caso_en_la_bandeja(db, monkeypatch):
+    def chat_falso(text, history, phone, estado):
+        return ("¡Buen día! 😊 Te paso tu consulta a la secretaria y te responde por este "
+                "mismo chat con los precios de los arreglos."), None, {}
+
+    _router(monkeypatch, db, chat_falso)
+    asyncio.run(er.handle_text_message(JID, "Hola quiero saber el precio de los arreglos"))
+    casos = pendientes(db)
+    assert len(casos) == 1 and casos[0].motivo == MotivoDerivacion.dato_faltante
+    assert "precio de los arreglos" in casos[0].resumen
