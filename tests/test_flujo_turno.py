@@ -252,7 +252,7 @@ def test_otro_dia(consultorio, paciente, monkeypatch):
     c.dice("Sí")
     primera = c.estado["turno"]["oferta"]["fecha"]
     t = c.dice("Otro día")
-    assert "otra fecha" in t and c.estado["turno"]["oferta"]["fecha"] > primera
+    assert "El próximo turno libre" in t and c.estado["turno"]["oferta"]["fecha"] > primera
     t = c.dice("el jueves", dia="el jueves", quiere_otro_dia=True)
     assert "jueves" in t
 
@@ -483,7 +483,7 @@ def test_otro_dia_y_tarde_busca_en_vez_de_pedir_fecha_de_nuevo(consultorio, paci
                          "nombre": "Persona", "apellido": "Prueba", "motivo": "Extracción",
                          "obra_social": "Particular", "esperando": "sin_cupo", "sin_cupo": 1}}
     t = c.dice("Otro día")
-    assert "¿Qué día te sirve?" in t and "no encontré" not in t
+    assert "El próximo turno libre" in t and "¿Qué día" not in t
     t = c.dice("tarde", dia="mañana")
     assert "horarios" in t.lower() and "¿Qué día" not in t, t
     slots = c.estado[flujo_turno.CLAVE]["oferta"]["slots"]

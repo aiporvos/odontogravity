@@ -70,6 +70,7 @@ BOTON_CAMBIAR = "Quiero cambiarlo"
 BOTON_CANCELAR_SI = "Sí, cancelarlo"
 BOTON_NO = "No"
 BOTON_MAS = "Más horarios"
+BOTON_MAS_TURNOS = "Ver más turnos"
 BOTON_OTRA_CONSULTA = "Otra consulta"
 BOTON_MAS_CONSULTAS = "Más consultas"
 BOTON_OTRA_FRANJA = "Otro horario"
@@ -89,6 +90,15 @@ def _botones_horarios(t: dict):
     """
     o = t.get("oferta") or {}
     slots = o.get("slots") or []
+    if o.get("turnos"):
+        turnos = o["turnos"]
+        mismo_dia = len({x["fecha"] for x in turnos}) == 1
+        for x in turnos:
+            x["etiqueta"] = x["hora"] if mismo_dia else f"{_dia_corto(x['fecha'])} {x['hora']}"
+        set_opciones_ofrecidas([x["etiqueta"] for x in turnos] + [BOTON_MAS_TURNOS],
+            siempre=True, tipo="lista", titulo="Próximos turnos", boton="Ver horarios",
+            descripciones=[x["profesional"] for x in turnos] + ["Buscar los siguientes disponibles"])
+        return
     t["pagina"] = 0
     if len(slots) <= 2:
         set_opciones_ofrecidas(slots + [BOTON_OTRO_DIA], siempre=True, tipo="botones")
@@ -115,6 +125,8 @@ def _dia_corto(fecha) -> str:
 def _pocos_o_elegir(t: dict) -> str:
     """Con uno o dos horarios se dice cuáles son, sin "elegí de la lista"."""
     o = t["oferta"]
+    if o.get("turnos"):
+        return _texto_proximos(t)
     slots = o.get("slots") or []
     if 0 < len(slots) <= 2:
         cuales = " y ".join(f"*{h}*" for h in slots)
@@ -128,13 +140,30 @@ _NUMEROS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7
 
 def _como_elegir(t: dict) -> str:
     """Una sola acción para elegir. WhatsApp abre la lista al tocar el botón."""
-    slots = (t.get("oferta") or {}).get("slots") or []
+    o = t.get("oferta") or {}
+    if o.get("turnos"):
+        filas = "\n".join(f"• {_dia_corto(x['fecha'])} · {x['hora']}" for x in o["turnos"])
+        return f"\n\nPróximos horarios:\n{filas}\n\nTocá *Ver horarios* 👇 para elegir."
+    slots = o.get("slots") or []
     if not slots:
         return ""
     if len(slots) <= 2:
         return " Tocá abajo la hora que te sirve 👇 Si no, tocá *Otro día*."
     return " Tocá *Ver horarios* 👇 y después la hora que te sirve en la lista. " \
            "Si ninguno te sirve, tocá *Otro día*."
+
+
+def _texto_proximos(t: dict):
+    primero = t["oferta"]["turnos"][0]
+    aviso = ""
+    if t.get("dia") and t["dia"] != primero["fecha"]:
+        from datetime import date
+        from backend.services.appointment_service import fecha_en_palabras
+        pedida = fecha_en_palabras(date.fromisoformat(t["dia"]))
+        aviso = f"El {pedida} no tengo turnos para {t['motivo'].lower()}. "
+    cambiar = "Para cambiarlo: " if t.get("reprogramar") else ""
+    return (f"{aviso}{cambiar}El próximo turno libre es el *{primero['fecha_texto']} a las {primero['hora']}*, "
+            f"con {primero['profesional']}, para {t['motivo'].lower()}. ¿Te sirve?" + _como_elegir(t))
 
 CLAVE_PREVIO = "turno_previo"   # "ya tenía turno": buscar y asociar el existente
 
@@ -568,18 +597,48 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         from backend.services.appointment_service import MOTIVO_CONSULTA_CONDUCTO
         motivo_boton = MOTIVO_CONSULTA_CONDUCTO
 
+    siguientes = (t.get("oferta") or {}).get("turnos") or []
+    seleccion = None
+    if t.get("esperando") == "horario" and siguientes:
+        if _es(mensaje, BOTON_MAS_TURNOS):
+            ultimo = siguientes[-1]
+            t["despues_de"] = f"{ultimo['fecha']}T{ultimo['hora']}:00"
+            t.pop("oferta", None)
+            t.pop("hora", None)
+            texto, _ = _ofrecer_horarios(t)
+            t["reiniciado"] = True
+            return _terminar(t, texto, estado, history, ultima, "")
+        etiquetas = [x["etiqueta"] for x in siguientes]
+        elegida = _numero_elegido(mensaje, etiquetas)
+        seleccion = next((x for x in siguientes if _es(mensaje, x["etiqueta"]) or x["etiqueta"] == elegida), None)
+        if not seleccion and _norm(mensaje) in ("si", "si ese", "ese", "el primero", "me sirve"):
+            seleccion = siguientes[0]
+        if not seleccion:
+            hora = _hora_elegida(mensaje, [x["hora"] for x in siguientes])
+            candidatos_hora = [x for x in siguientes if x["hora"] == hora]
+            if len(candidatos_hora) == 1:
+                seleccion = candidatos_hora[0]
+            elif len(candidatos_hora) > 1:
+                _botones_horarios(t)
+                return _terminar(t, "Esa hora está disponible en más de un día. Tocá *Ver horarios* y elegí la fecha.",
+                                estado, history, ultima, "")
+        if seleccion:
+            t["oferta"].update(fecha=seleccion["fecha"], fecha_texto=seleccion["fecha_texto"],
+                               profesional=seleccion["profesional"], slots=[seleccion["hora"]])
+            t["hora"] = seleccion["hora"]
     # Estas decisiones de interfaz no se reinterpretan con la IA.
     if any(_es(mensaje, b) for b in _BOTONES_LLAMAR):
         t["terminado"] = True
         set_opciones_ofrecidas(None)
         return _terminar(t, _texto_llamar(), estado, history, ultima, "")
     if t.get("esperando") == "sin_cupo" and _es(mensaje, BOTON_OTRO_DIA):
-        t["esperando"], t["pide_dia"] = "dia", True
         t.pop("dia", None)
         t.pop("dia_sin_cupo", None)
-        set_opciones_ofrecidas(None)
-        return _terminar(t, "¿Qué día te sirve? Decime una fecha. También podés decirme mañana o tarde.",
-                        estado, history, ultima, "")
+        t.pop("pide_dia", None)
+        t.pop("despues_de", None)
+        texto, _ = _ofrecer_horarios(t)
+        t["reiniciado"] = True
+        return _terminar(t, texto, estado, history, ultima, "")
     if t.get("esperando") == "sin_cupo" and _es(mensaje, BOTON_OTRA_FRANJA):
         t["esperando"] = "franja"
         if t.get("dia_sin_cupo"):
@@ -600,11 +659,13 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         return _terminar(t, "Contame qué necesitás o qué molestia tenés, así te ayudo 😊",
                         estado, history, ultima, "")
     franja_elegida = next((v for k, v in FRANJAS.items() if _es(mensaje, k)), None)
-    if _norm(mensaje) in ("tarde", "a la tarde") and t.get("esperando") in ("dia", "franja"):
+    if _norm(mensaje) in ("tarde", "a la tarde") and t.get("esperando") in ("dia", "franja", "sin_cupo", "horario"):
         franja_elegida = "tarde"
     if _norm(mensaje) == "manana" and t.get("esperando") == "franja":
         franja_elegida = "mañana"
-    if t.get("esperando") in ("dia", "franja") and franja_elegida is not None:
+    if seleccion:
+        datos = {"intencion": "dar_datos", "quiere_otro_dia": False}
+    elif t.get("esperando") in ("dia", "franja", "sin_cupo", "horario") and franja_elegida is not None:
         datos = {"intencion": "dar_datos", "preferencia_horaria": franja_elegida,
                  "quiere_otro_dia": False}
     elif t.get("esperando") == "confirmar_os" and _es(mensaje, BOTON_CAMBIO):
@@ -1101,6 +1162,8 @@ def _t_para_reprogramar(turno: dict, d: dict) -> dict:
 def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
     """Suma al estado lo que trajo el mensaje, según el paso en que estamos."""
     esperando = t.get("esperando")
+    if any(d.get(k) for k in ("dia", "preferencia_horaria", "profesional", "motivo", "obra_social", "cobertura")):
+        t.pop("despues_de", None)
 
     if motivo_boton:
         t["motivo_propuesto"], t["motivo"] = motivo_boton, None
@@ -1186,7 +1249,7 @@ def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
             t["cobertura"] = "obra_social"
 
     # Día, franja, profesional
-    if esperando in ("dia", "franja") and d.get("preferencia_horaria") is not None:
+    if esperando in ("dia", "franja", "sin_cupo", "horario") and d.get("preferencia_horaria") is not None:
         t.pop("pide_dia", None)
         if esperando == "franja":
             from backend.services.appointment_service import dias_excluidos, DIAS_POR_NOMBRE
@@ -1353,6 +1416,9 @@ def _siguiente_paso(t: dict, telefono: str, dichos: list[str]):
         texto, opciones = _ofrecer_horarios(t)
         pedida = t.pop("hora_pedida", None)
         if not (t.get("oferta") and pedida):
+            return texto, opciones
+        if t.get("dia") and t["oferta"]["fecha"] != t["dia"]:
+            # La fecha pedida no tenía lugar: proponer la nueva, nunca reservarla sin aceptación.
             return texto, opciones
         if pedida not in t["oferta"]["slots"]:
             # La lista es una seleccion: la hora puede estar libre igual.
@@ -1570,9 +1636,10 @@ def _disponibilidad(t: dict, fecha: str, obra_social: str | None = None) -> tupl
         "obra_social": obra_social or t.get("obra_social") or "Particular",
         "preferencia_horaria": t.get("preferencia_horaria"),
         "profesional_pedido": t.get("profesional"),
+        "despues_de": t.get("despues_de"),
     }
     try:
-        return _post("/api/bot/availability", payload)
+        return _post("/api/bot/next-availability", payload)
     except Exception as e:
         logger.error("FLUJO_TURNO -> disponibilidad falló: %s", e)
         return 0, {}
@@ -1649,10 +1716,17 @@ def _ofrecer_horarios(t: dict):
     t.pop("sin_cupo", None)
     t.pop("busco_lejos", None)
     t["oferta"] = {"fecha": d["date"], "fecha_texto": d.get("fecha_texto") or d["date"],
-                   "profesional": d.get("professional") or "", "slots": slots[:9]}
+                   "profesional": d.get("professional") or "", "slots": slots[:3],
+                   "turnos": d.get("next_slots") or []}
     t["pagina"] = 0
     t["esperando"] = "horario"
     t.pop("no_le_sirvio", None)
+    if t["oferta"]["turnos"]:
+        primero = t["oferta"]["turnos"][0]
+        t["oferta"].update(fecha=primero["fecha"], fecha_texto=primero["fecha_texto"],
+                           profesional=primero["profesional"])
+        _botones_horarios(t)
+        return _texto_proximos(t), None
     if t.pop("paso_a_particular", None) and not aviso:
         aviso = "Dale, lo busco como particular. "
     if aviso:

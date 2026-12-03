@@ -368,6 +368,7 @@ class BotAvailabilityRequest(BaseModel):
     # horarios de cualquiera y el modelo los presentaba como si fueran de quien
     # se había pedido.
     profesional_pedido: Optional[str] = None
+    despues_de: Optional[datetime] = None
 
 
 # ═══════════════════════════════════════════════════════

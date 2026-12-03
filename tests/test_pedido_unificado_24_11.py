@@ -169,7 +169,7 @@ def test_14_15_ortodoncia_con_la_doctora(clinica_completa, paciente, monkeypatch
     assert "primera consulta de ortodoncia" in t
     assert c.opciones == [flujo_turno.BOTON_PRIMERA, flujo_turno.BOTON_SEGUNDA]
     t = c.dice(flujo_turno.BOTON_SEGUNDA)
-    assert "Claudio, para ortodoncia" in t and "Murad" in t
+    assert "para ortodoncia" in t and "Murad" in t
     t = c.dice(c.opciones[0])
     assert t.startswith("¡Listo, Claudio!")
     (turno,) = _turnos(clinica_completa)
@@ -691,7 +691,7 @@ def test_oferta_explica_como_elegir(clinica_completa, monkeypatch):
     assert "*Ver horarios*" in t
     # 30/11: lista con el botón "Ver horarios": cada fila es una hora y abajo
     # el día y el profesional; al final "Otro día".
-    assert c.opciones == slots + [flujo_turno.BOTON_OTRO_DIA]
+    assert c.opciones == slots + [flujo_turno.BOTON_MAS_TURNOS]
 
 
 

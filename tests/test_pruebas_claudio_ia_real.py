@@ -275,7 +275,7 @@ def test_17_conducto_sin_cupo_otro_dia_tarde_y_humano(clinica_completa, paciente
     paciente.insurance_name = "PAMI"
     desde = get_clinic_now().date()
     # Agenda sin cupo real: prueba que el bot no invente y ofrezca alternativas.
-    for i in range(60):
+    for i in range(180):
         clinica_completa.add(ClinicHoliday(date=desde + timedelta(days=i), description="Prueba"))
     clinica_completa.commit()
     from backend.services.appointment_service import TEXTO_SIN_CONSULTA_PREVIA
@@ -288,9 +288,30 @@ def test_17_conducto_sin_cupo_otro_dia_tarde_y_humano(clinica_completa, paciente
     c.dice("sí, dame para esa consulta")
     assert "Otro día" in c.opciones and "Hablar con alguien" not in c.opciones
     t = c.dice("Otro día")
-    assert "¿Qué día te sirve?" in t
+    assert "¿Qué día" not in t
     t = c.dice("tarde")
     assert "¿Qué día" not in t and "Hablar con alguien" in c.opciones
     t = c.dice("Hablar con alguien"); _ver(c)
     assert "le paso tu consulta a la secretaria" in t and "¿" not in t
     assert not c.opciones and not _turnos(clinica_completa)
+
+
+def test_18_proximos_tres_ver_mas_y_aceptar(clinica_completa, paciente):
+    from datetime import datetime
+    c = Real()
+    c.dice("Hola, quiero un turno para sacarme una muela")
+    c.dice("Para mí")
+    t = c.dice("Sí")
+    assert "El próximo turno libre es" in t and "¿Te sirve?" in t, t
+    primeros = c.estado['turno']['oferta']['turnos']
+    assert len(primeros) == 3
+    c.dice("Ver más turnos")
+    siguientes = c.estado['turno']['oferta']['turnos']
+    assert len(siguientes) == 3
+    assert (siguientes[0]['fecha'], siguientes[0]['hora']) > (primeros[-1]['fecha'], primeros[-1]['hora'])
+    elegido = siguientes[0]
+    t = c.dice("Sí"); _ver(c)
+    assert t.startswith("¡Listo")
+    (turno,) = _turnos(clinica_completa)
+    assert turno.start_time == datetime.fromisoformat(elegido['fecha'] + 'T' + elegido['hora'])
+    assert turno.professional.full_name == elegido['profesional']

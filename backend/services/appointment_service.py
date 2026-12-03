@@ -1,6 +1,6 @@
 
 import re
-from datetime import date, datetime, timedelta, time as py_time
+from datetime import date, datetime, timedelta, timezone, time as py_time
 import logging
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
@@ -1625,7 +1625,7 @@ MAX_DIAS_BUSQUEDA = 28
 def get_available_slots(db: Session, target_date: str, location: str, reason: str,
                         obra_social: str = "Particular", recursive_depth=0,
                         fecha_pedida=None, motivo_salto=None, preferencia_horaria=None,
-                        profesional_pedido=None, eligio_fecha=True):
+                        profesional_pedido=None, eligio_fecha=True, cronologico=False):
     """Calculate free slots for a given date and location based on clinic schedule.
 
     fecha_pedida y motivo_salto se arrastran entre llamadas recursivas para poder
@@ -1655,7 +1655,7 @@ def get_available_slots(db: Session, target_date: str, location: str, reason: st
         return get_available_slots(
             db, (day + timedelta(days=1)).isoformat(), location, reason, obra_social,
             recursive_depth + 1, fecha_pedida, motivo_salto or motivo, preferencia_horaria,
-            profesional_pedido, eligio_fecha,
+            profesional_pedido, eligio_fecha, cronologico,
         )
 
     def respuesta(slots, mensaje=None, profesional=None):
@@ -1822,4 +1822,56 @@ def get_available_slots(db: Session, target_date: str, location: str, reason: st
     trabajan = [c for c in candidatos if franjas_del_dia(db, day, [c])]
     if trabajan:
         prof_name = " o ".join(c.full_name for c in trabajan)
-    return respuesta(repartir_slots(available_slots), profesional=prof_name)
+    return respuesta(sorted(set(available_slots)) if cronologico else repartir_slots(available_slots),
+                     profesional=prof_name)
+
+
+def get_next_available_slots(db: Session, target_date: str, location: str, reason: str,
+                             obra_social: str = "Particular", preferencia_horaria=None,
+                             profesional_pedido=None, despues_de: datetime | None = None):
+    """Los próximos tres turnos reales, en orden; pueden cruzar días.
+
+    Reusa las reglas de disponibilidad y la asignación del profesional. El límite
+    de 90 días evita una búsqueda ilimitada si no existe cupo para esa práctica.
+    """
+    hoy = get_clinic_now().date()
+    cursor = max(date.fromisoformat(target_date[:10]), hoy)
+    if despues_de and despues_de.tzinfo:
+        despues_de = despues_de.astimezone(timezone(timedelta(hours=-3))).replace(tzinfo=None)
+    if despues_de:
+        cursor = max(cursor, despues_de.date())
+    limite = cursor + timedelta(days=90)
+    candidatos = find_professionals_for_reason(reason, db)
+    if profesional_pedido:
+        pedido = buscar_profesional(db, profesional_pedido)
+        candidatos = [p for p in candidatos if pedido and p.id == pedido.id]
+    duracion = duracion_para_motivo(reason, db)
+    turnos, primero = [], None
+    while cursor <= limite and len(turnos) < 3:
+        r = get_available_slots(db, cursor.isoformat(), location, reason, obra_social,
+            preferencia_horaria=preferencia_horaria, profesional_pedido=profesional_pedido,
+            eligio_fecha=bool(target_date), cronologico=True)
+        if primero is None:
+            primero = r
+        # No cambiar de profesional cuando no hace esa práctica o no existe.
+        if not candidatos:
+            break
+        dia = date.fromisoformat(r["date"])
+        if dia > limite:
+            break
+        for hora in r.get("available_slots") or []:
+            inicio = datetime.fromisoformat(f"{dia}T{hora}")
+            if despues_de and inicio <= despues_de:
+                continue
+            prof = profesional_libre(db, candidatos, inicio, duracion, location)
+            if not prof:
+                continue
+            if not turnos:
+                primero = r
+            turnos.append({"fecha": dia.isoformat(), "fecha_texto": fecha_en_palabras(dia),
+                           "hora": hora, "profesional": prof.full_name})
+            if len(turnos) == 3:
+                break
+        cursor = dia + timedelta(days=1)
+    return {**(primero or {}), "next_slots": turnos,
+            "available_slots": [t["hora"] for t in turnos]}

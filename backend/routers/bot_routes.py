@@ -1108,3 +1108,17 @@ def bot_get_availability(data: BotAvailabilityRequest, db: Session = Depends(get
                               preferencia_horaria=data.preferencia_horaria,
                               profesional_pedido=data.profesional_pedido,
                               eligio_fecha=bool(data.date))
+
+
+@router.post("/next-availability", dependencies=[Depends(verify_bot_key)])
+def bot_next_availability(data: BotAvailabilityRequest, db: Session = Depends(get_db)):
+    from backend.services.appointment_service import get_next_available_slots
+    if data.date:
+        try:
+            datetime.fromisoformat(data.date[:10])
+        except ValueError:
+            raise HTTPException(422, "Fecha inválida: usar YYYY-MM-DD.")
+    return get_next_available_slots(
+        db, data.date or get_clinic_now().date().isoformat(), sede_efectiva(db, data.location),
+        data.reason, data.obra_social or "Particular", data.preferencia_horaria,
+        data.profesional_pedido, data.despues_de)
