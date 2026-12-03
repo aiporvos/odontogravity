@@ -304,8 +304,11 @@ def test_prueba_real_turno_en_ficha_con_otro_formato_de_telefono(clinica_complet
     db.add(otra)
     db.commit()
     from backend.models.professional import Professional
-    turno = Appointment(patient_id=otra.id, professional_id=db.query(Professional).first().id,
-                        start_time=dt.combine(date.today() + timedelta(days=1), dt.min.time()).replace(hour=9),
+    from backend.services.appointment_service import get_available_slots
+    oferta = get_available_slots(db, str(date.today() + timedelta(days=1)), "San Rafael", "Extracción")
+    prof = db.query(Professional).filter(Professional.full_name == oferta["professional"]).one()
+    turno = Appointment(patient_id=otra.id, professional_id=prof.id,
+                        start_time=dt.fromisoformat(oferta["date"] + "T09:00:00"),
                         duration_minutes=30, reason="Extracción")
     db.add(turno)
     db.commit()
@@ -679,7 +682,7 @@ def test_oferta_explica_como_elegir(clinica_completa, monkeypatch):
     c.dice("Particular")
     t = c.dice("Julián Pereyra", nombre="Julián", apellido="Pereyra")
     slots = c.estado["turno"]["oferta"]["slots"]
-    assert "Horarios libres:" in t and f"1️⃣ {slots[0]}" in t and "Respondé con el *número*" in t
+    assert "Tocá *Ver horarios*" in t and "Respondé con el *número*" not in t
     assert "*Ver horarios*" in t
     # 30/11: lista con el botón "Ver horarios": cada fila es una hora y abajo
     # el día y el profesional; al final "Otro día".

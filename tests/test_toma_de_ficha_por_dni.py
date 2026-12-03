@@ -28,7 +28,7 @@ def _pedir(db, dni, requester_phone=INTRUSO, nombre="Juan", apellido="Pérez"):
     ), db=db)
 
 
-def test_un_dni_ajeno_no_agenda_ni_pisa_el_telefono(db, clinica, silvestro, paciente):
+def test_un_dni_ajeno_no_agenda_ni_pisa_el_telefono(agenda_general, db, clinica, silvestro, paciente):
     telefono_real = paciente.phone
     with pytest.raises(HTTPException) as e:
         _pedir(db, paciente.dni)
@@ -38,13 +38,13 @@ def test_un_dni_ajeno_no_agenda_ni_pisa_el_telefono(db, clinica, silvestro, paci
     assert db.query(Appointment).count() == 0
 
 
-def test_el_dueno_del_dni_sigue_agendando(db, clinica, silvestro, paciente):
+def test_el_dueno_del_dni_sigue_agendando(agenda_general, db, clinica, silvestro, paciente):
     r = _pedir(db, paciente.dni, requester_phone=paciente.phone,
                nombre="Claudio", apellido="Luna")
     assert r.get("status") == "ok", r
 
 
-def test_una_ficha_sin_telefono_no_se_adopta_al_agendar(db, clinica, silvestro):
+def test_una_ficha_sin_telefono_no_se_adopta_al_agendar(agenda_general, db, clinica, silvestro):
     ficha = Patient(first_name="Ana", last_name="Gómez", dni="30111222", phone=None)
     db.add(ficha)
     db.commit()
@@ -55,7 +55,7 @@ def test_una_ficha_sin_telefono_no_se_adopta_al_agendar(db, clinica, silvestro):
     assert not ficha.phone
 
 
-def test_una_ficha_sin_telefono_no_se_adopta_al_consultar(db, clinica):
+def test_una_ficha_sin_telefono_no_se_adopta_al_consultar(agenda_general, db, clinica):
     ficha = Patient(first_name="Ana", last_name="Gómez", dni="30111222", phone="")
     db.add(ficha)
     db.commit()
@@ -66,7 +66,7 @@ def test_una_ficha_sin_telefono_no_se_adopta_al_consultar(db, clinica):
     assert not ficha.phone
 
 
-def test_sin_telefono_verificado_un_dni_no_da_acceso(db, clinica, paciente):
+def test_sin_telefono_verificado_un_dni_no_da_acceso(agenda_general, db, clinica, paciente):
     """Telegram no tiene número: con solo el DNI no se ven ni tocan turnos."""
     with pytest.raises(HTTPException) as e:
         resolver_paciente(db, paciente.dni, None)
@@ -83,7 +83,7 @@ def test_el_bot_no_acepta_etiquetas_html(campo):
         BotAppointmentRequest(**datos)
 
 
-def test_sin_telefono_verificado_no_agenda_en_una_ficha_ajena(db, clinica, silvestro, paciente):
+def test_sin_telefono_verificado_no_agenda_en_una_ficha_ajena(agenda_general, db, clinica, silvestro, paciente):
     with pytest.raises(HTTPException) as e:
         bot_create_appointment(BotAppointmentRequest(
             patient_name="Claudio", patient_last_name="Luna", dni=paciente.dni,

@@ -85,21 +85,41 @@ def load_history(db: Session, session_id) -> list[dict]:
 # (chat real 24/11: la secretaria negociaba un turno "provisorio"
 # y días después el bot le contestaba "no encuentro turnos asociados").
 MARCA_GESTION_HUMANA = "[gestion_humana]"
-HORAS_GESTION_HUMANA = 72
+MARCA_DEVUELTO_AL_BOT = "[devuelto_al_bot]"
+MARCA_CONTROL_HUMANO = "[control_humano]"
 
 
 def marcar_gestion_humana(db: Session, session_id):
     save_message(db, session_id, MessageRole.system, MARCA_GESTION_HUMANA)
+    save_message(db, session_id, MessageRole.system, MARCA_CONTROL_HUMANO)
 
 
 def gestion_humana_reciente(db: Session, session_id) -> bool:
-    corte = datetime.utcnow() - timedelta(hours=HORAS_GESTION_HUMANA)
-    return db.query(ChatMessage).filter(
+    """Listo también termina la marca reciente; no reabrir el pase por historial."""
+    ultima = db.query(ChatMessage).filter(
         ChatMessage.session_id == session_id,
         ChatMessage.role == MessageRole.system,
-        ChatMessage.content == MARCA_GESTION_HUMANA,
-        ChatMessage.created_at >= corte,
-    ).first() is not None
+        ChatMessage.content.in_([MARCA_GESTION_HUMANA, MARCA_CONTROL_HUMANO, MARCA_DEVUELTO_AL_BOT]),
+    ).order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).first()
+    if not ultima or ultima.content == MARCA_DEVUELTO_AL_BOT:
+        return False
+    return (ultima.content == MARCA_CONTROL_HUMANO
+            or ultima.created_at >= datetime.utcnow() - timedelta(hours=72))
+
+
+def control_humano_activo(db: Session, session_id) -> bool:
+    """Las nuevas tomas de control terminan con Listo; las marcas antiguas no se reinterpretan."""
+    ultima = db.query(ChatMessage).filter(
+        ChatMessage.session_id == session_id,
+        ChatMessage.role == MessageRole.system,
+        ChatMessage.content.in_([MARCA_CONTROL_HUMANO, MARCA_DEVUELTO_AL_BOT]),
+    ).order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).first()
+    return bool(ultima and ultima.content == MARCA_CONTROL_HUMANO)
+
+
+def atencion_humana_activa(db: Session, session) -> bool:
+    from backend.services.derivaciones import hay_pendiente
+    return control_humano_activo(db, session.id) or hay_pendiente(db, session.platform_user_id)
 
 
 def save_message(db: Session, session_id, role: MessageRole, content: str):
@@ -545,13 +565,10 @@ def bot_silenciado(remote_jid: str) -> bool:
             )
             return True
 
-        # Venció la pausa. Ya no se mira una bandeja de derivaciones: esa
-        # bandeja dejó de usarse (solo se indica llamar). Si recepción tomó
-        # el chat, la pausa humana es lo que mantiene al bot callado.
-        return False
+        return atencion_humana_activa(db, session)
     except Exception as e:
         logger.error(f"Error verificando si el bot está pausado: {e}", exc_info=True)
-        return False   # ante la duda, responder: peor es dejar al paciente sin nada
+        return True  # No hablar encima de una persona si no se pudo verificar el control.
     finally:
         db.close()
 
@@ -591,6 +608,10 @@ async def _pausar_por_intervencion_humana(remote_jid: str, texto: str):
         session.paused_until = datetime.utcnow() + timedelta(minutes=minutos)
         db.commit()
         marcar_gestion_humana(db, session.id)
+        from backend.services.derivaciones import crear_derivacion
+        from backend.models.derivacion import MotivoDerivacion
+        crear_derivacion(db, remote_jid, MotivoDerivacion.otro,
+                         "La secretaria está atendiendo este chat desde WhatsApp.")
         if texto.strip():
             save_message(db, session.id, MessageRole.assistant, texto.strip())
         logger.info(
@@ -618,13 +639,7 @@ async def _quizas_pausar_por_intervencion_humana(remote_jid: str, texto: str):
         # Si coincide con lo último que dijo el bot, es su propio eco.
         if ultimo_bot and ultimo_bot.content.strip()[:120] == texto[:120]:
             return
-        session.paused_until = datetime.utcnow() + timedelta(minutes=_minutos_de_pausa())
-        db.commit()
-        marcar_gestion_humana(db, session.id)
-        logger.info(
-            f"🔕 Una persona respondió a mano en {remote_jid}: el bot se calla "
-            f"{_minutos_de_pausa()} minutos."
-        )
+        await _pausar_por_intervencion_humana(remote_jid, texto)
     except Exception as e:
         logger.error(f"Error evaluando intervención humana: {e}")
     finally:
@@ -1202,6 +1217,11 @@ async def handle_text_message(remote_jid: str, text: str, partes: list[str] | No
         inicio_turno = datetime.utcnow()
         try:
             session = get_or_create_session(db, remote_jid)
+            if atencion_humana_activa(db, session):
+                for parte in (partes or [text]):
+                    save_message(db, session.id, MessageRole.user, parte)
+                logger.info("Chat en atención humana: mensaje guardado, sin respuesta automática.")
+                return
 
             # Con barra o sin barra: cualquiera escribe "/reset" por
             # costumbre de Telegram, y antes eso se procesaba como un mensaje

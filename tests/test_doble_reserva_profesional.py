@@ -40,7 +40,7 @@ def _agendar(db, paciente, cuando, motivo="Limpieza"):
     )
 
 
-def test_no_se_le_encima_un_turno_al_profesional_ocupado(
+def test_no_se_le_encima_un_turno_al_profesional_ocupado(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     """El caso reportado, exacto."""
@@ -56,7 +56,7 @@ def test_no_se_le_encima_un_turno_al_profesional_ocupado(
     )
 
 
-def test_tampoco_con_solapamiento_parcial(
+def test_tampoco_con_solapamiento_parcial(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     """El índice único no cubre esto: los horarios de inicio son distintos."""
@@ -65,7 +65,7 @@ def test_tampoco_con_solapamiento_parcial(
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, duracion=60, reason="Conducto")
 
-    r = _agendar(db, otro_paciente, cuando + timedelta(minutes=15))
+    r = _agendar(db, otro_paciente, cuando + timedelta(minutes=30))
     assert r.get("status") == "ok", r
 
     nuevo = db.query(Appointment).filter(Appointment.id == r["appointment_id"]).first()
@@ -74,7 +74,7 @@ def test_tampoco_con_solapamiento_parcial(
     )
 
 
-def test_si_estan_los_dos_ocupados_no_se_agenda(
+def test_si_estan_los_dos_ocupados_no_se_agenda(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     cuando = proximo_dia_habil()
@@ -85,7 +85,7 @@ def test_si_estan_los_dos_ocupados_no_se_agenda(
     assert "error" in r, f"No quedaba nadie libre: {r}"
 
 
-def test_con_un_solo_sillon_cualquier_solapamiento_bloquea(
+def test_con_un_solo_sillon_cualquier_solapamiento_bloquea(agenda_general,
     db, clinica, silvestro, murad, paciente, otro_paciente
 ):
     """Sin dos_sillones: el límite físico manda por encima de quién atiende."""
@@ -96,7 +96,7 @@ def test_con_un_solo_sillon_cualquier_solapamiento_bloquea(
     assert "error" in r, f"Con un solo sillón no entran dos turnos a la vez: {r}"
 
 
-def test_el_motivo_sigue_mandando_sobre_quien_atiende(
+def test_el_motivo_sigue_mandando_sobre_quien_atiende(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente
 ):
     """Repartir la carga no puede romper el ruteo por especialidad."""
@@ -108,7 +108,7 @@ def test_el_motivo_sigue_mandando_sobre_quien_atiende(
     assert nuevo.professional_id == silvestro.id, "Las extracciones son de Silvestro"
 
 
-def test_reparte_la_carga_entre_los_libres(
+def test_reparte_la_carga_entre_los_libres(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     """Con los dos libres, no siempre al mismo: el segundo turno va al otro."""
@@ -126,7 +126,7 @@ def test_reparte_la_carga_entre_los_libres(
     assert len(ids) == 2, "Los dos turnos cayeron en el mismo profesional"
 
 
-def test_un_turno_cancelado_no_ocupa_al_profesional(
+def test_un_turno_cancelado_no_ocupa_al_profesional(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     cuando = proximo_dia_habil()
@@ -139,7 +139,7 @@ def test_un_turno_cancelado_no_ocupa_al_profesional(
 
 # ── Reprogramar mantiene al profesional: no alcanza con que otro esté libre ──
 
-def test_no_se_reprograma_encima_del_mismo_profesional(
+def test_no_se_reprograma_encima_del_mismo_profesional(agenda_general,
     db, clinica, dos_sillones, silvestro, murad, paciente, otro_paciente
 ):
     """Mover un turno mantiene al profesional, así que tiene que estar libre ÉL."""
@@ -218,7 +218,7 @@ def test_nadie_trabaja_ese_dia_no_se_agenda(db, clinica, silvestro, murad, pacie
     assert profesional_libre(db, [silvestro, murad], jueves, 15, "San Rafael") is None
 
 
-def test_una_ausencia_puntual_tambien_lo_saca(db, clinica, silvestro, paciente):
+def test_una_ausencia_puntual_tambien_lo_saca(agenda_general, db, clinica, silvestro, paciente):
     from backend.models.schedule import ProfessionalTimeOff
     from backend.services.appointment_service import profesional_libre
 
@@ -231,9 +231,9 @@ def test_una_ausencia_puntual_tambien_lo_saca(db, clinica, silvestro, paciente):
     assert profesional_libre(db, [silvestro], cuando, 15, "San Rafael") is None
 
 
-def test_sin_grilla_cargada_sigue_disponible(db, clinica, silvestro, paciente):
-    """Quien todavía no configuró sus días atiende en el horario general."""
+def test_sin_grilla_cargada_no_se_asume_disponible(db, clinica, silvestro, paciente):
+    """Sin días configurados no se pueden prometer horarios."""
     from backend.services.appointment_service import profesional_libre
     assert profesional_libre(
         db, [silvestro], proximo_dia_habil(), 15, "San Rafael"
-    ) is not None
+    ) is None

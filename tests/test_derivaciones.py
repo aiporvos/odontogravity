@@ -165,20 +165,11 @@ def test_un_mensaje_normal_no_se_toca(monkeypatch):
     assert _correr(monkeypatch, normal, tool=None) == normal
 
 
-# ── Ya no se silencia por bandeja de derivaciones ───────────────────────────
+# ── La derivación queda en manos de la secretaria hasta Listo ──────────────
 
-def test_una_derivacion_pendiente_ya_no_silencia_al_bot(db, monkeypatch):
-    """La bandeja dejó de usarse: el bot no se calla por filas viejas."""
+def test_una_derivacion_pendiente_silencia_hasta_resolver(db, monkeypatch):
+    """La bandeja vuelve a ser efectiva: sin Listo no se reanuda el bot."""
     from backend.routers import whatsapp_router as er
-
-    class _Sesion:
-        paused_until = None
-
     monkeypatch.setattr(er, "get_config", lambda k, d="": "true")
-    monkeypatch.setattr(er, "get_or_create_session", lambda d, j: _Sesion())
-    monkeypatch.setattr(er, "SessionLocal", lambda: db)
-
-    crear_derivacion(db, JID, MotivoDerivacion.identidad, "Algo viejo.")
-    assert er.bot_silenciado(JID) is False, (
-        "Una derivación pendiente no puede dejar mudo al bot: ya no hay bandeja"
-    )
+    crear_derivacion(db, JID, MotivoDerivacion.identidad, "Caso sin resolver.")
+    assert er.bot_silenciado(JID) is True

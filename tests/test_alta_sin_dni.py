@@ -33,12 +33,12 @@ def _agendar(db, nombre, apellido, telefono, dni="", hora=10):
     )
 
 
-def test_se_agenda_sin_dni(db, clinica, silvestro):
+def test_se_agenda_sin_dni(agenda_general, db, clinica, silvestro):
     r = _agendar(db, "Maria", "Prueba", "+5492604999111")
     assert r.get("status") == "ok", r
 
 
-def test_la_ficha_queda_creada_y_marcada_como_incompleta(db, clinica, silvestro):
+def test_la_ficha_queda_creada_y_marcada_como_incompleta(agenda_general, db, clinica, silvestro):
     _agendar(db, "Maria", "Prueba", "+5492604999111")
 
     p = db.query(Patient).filter(Patient.first_name == "Maria").first()
@@ -47,14 +47,14 @@ def test_la_ficha_queda_creada_y_marcada_como_incompleta(db, clinica, silvestro)
     assert p.phone == "+5492604999111"
 
 
-def test_dos_pacientes_sin_dni_no_chocan_entre_si(db, clinica, silvestro):
+def test_dos_pacientes_sin_dni_no_chocan_entre_si(agenda_general, db, clinica, silvestro):
     """En PostgreSQL un UNIQUE admite varios NULL; conviene comprobarlo."""
     assert _agendar(db, "Maria", "Prueba", "+5492604999111", hora=10).get("status") == "ok"
     assert _agendar(db, "Jose", "Gomez", "+5492604999222", hora=11).get("status") == "ok"
     assert db.query(Patient).filter(Patient.dni.is_(None)).count() == 2
 
 
-def test_el_mismo_paciente_sin_dni_no_se_duplica(db, clinica, silvestro):
+def test_el_mismo_paciente_sin_dni_no_se_duplica(agenda_general, db, clinica, silvestro):
     """Vuelve a escribir otro día: es la misma persona, no una ficha nueva."""
     _agendar(db, "Maria", "Prueba", "+5492604999111")
     antes = db.query(Patient).count()
@@ -69,7 +69,7 @@ def test_el_mismo_paciente_sin_dni_no_se_duplica(db, clinica, silvestro):
     assert db.query(Patient).count() == antes, "Se duplicó la ficha"
 
 
-def test_recepcion_puede_completar_el_dni_despues(db, clinica, silvestro):
+def test_recepcion_puede_completar_el_dni_despues(agenda_general, db, clinica, silvestro):
     _agendar(db, "Maria", "Prueba", "+5492604999111")
     p = db.query(Patient).filter(Patient.first_name == "Maria").first()
 
@@ -79,14 +79,14 @@ def test_recepcion_puede_completar_el_dni_despues(db, clinica, silvestro):
     assert p.dni == "40111222"
 
 
-def test_el_dni_sigue_funcionando_cuando_lo_dan(db, clinica, silvestro):
+def test_el_dni_sigue_funcionando_cuando_lo_dan(agenda_general, db, clinica, silvestro):
     """Quien lo escribe igual, o los que ya estaban cargados, no cambian."""
     r = _agendar(db, "Jose", "Gomez", "+5492604999333", dni="30111222")
     assert r.get("status") == "ok", r
     assert db.query(Patient).filter(Patient.dni == "30111222").first() is not None
 
 
-def test_un_paciente_ya_cargado_con_dni_se_reconoce(db, clinica, silvestro, paciente):
+def test_un_paciente_ya_cargado_con_dni_se_reconoce(agenda_general, db, clinica, silvestro, paciente):
     from backend.models.appointment import Appointment
 
     r = _agendar(db, "Claudio", "Luna", paciente.phone, dni=paciente.dni)

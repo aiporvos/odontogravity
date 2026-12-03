@@ -190,3 +190,37 @@ def test_11_turno_cargado_sin_telefono(clinica_completa, paciente):
         assert "cancelo" in t.lower()
     finally:
         m.TEL_CLAUDIO = viejo
+
+
+def test_12_profesional_fuera_de_su_dia_no_se_confirma(clinica_completa, paciente, murad):
+    from datetime import timedelta
+    from backend.models.appointment import Appointment, AppointmentStatus
+    from backend.services.appointment_service import get_clinic_now
+    cuando = get_clinic_now().replace(hour=17, minute=30, second=0, microsecond=0) + timedelta(days=1)
+    while cuando.weekday() != 3:
+        cuando += timedelta(days=1)
+    a = Appointment(patient_id=paciente.id, professional_id=murad.id, start_time=cuando,
+                    duration_minutes=30, reason="Ortodoncia", insurance_name="Particular",
+                    location="San Rafael", status=AppointmentStatus.pending)
+    clinica_completa.add(a)
+    clinica_completa.commit()
+    c = Real()
+    t = c.dice(f"Hola, quiero confirmar mi turno del {cuando.day}/{cuando.month} a las 17:30")
+    assert "secretaria" in t and "encontré el turno" not in t, t
+    t = c.dice("Lo confirmo"); _ver(c)
+    assert "Queda confirmado" not in t and a.status == AppointmentStatus.pending
+
+
+def test_13_varios_dias_no_pierde_las_franjas(clinica_completa, paciente):
+    c = Real()
+    c.dice("Hola, quiero sacarme una muela. Si puede ser algún lunes por la tarde o martes, miércoles después de las 18 hs")
+    if "Para mí" in c.opciones:
+        c.dice("Para mí")
+    if "Sí" in c.opciones:
+        c.dice("Sí")
+    _ver(c)
+    t = c.estado.get("turno") or {}
+    preferencias = t.get("preferencia_horaria") or ""
+    assert "lunes" in preferencias and "martes" in preferencias and "18" in preferencias
+    assert not any(":" in o for o in c.opciones), "Ninguna franja pedida coincide con ese profesional"
+    assert not _turnos(clinica_completa)

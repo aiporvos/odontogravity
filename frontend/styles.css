@@ -1340,38 +1340,56 @@ tbody tr:hover { background: var(--bg-inset); }
 .mini-appt.status-cancelled { background: var(--danger-light); border-left-color: var(--danger); opacity: .6; }
 .mini-appt.status-no_show { background: var(--slate-100); border-left-color: var(--slate-400); }
 
-/* Week Calendar - Google Calendar Style */
-.wk-calendar { border: 1px solid var(--border-color); border-radius: var(--radius); overflow: hidden; }
-.wk-header { display: grid; grid-template-columns: 60px repeat(7, 1fr); background: var(--bg-inset); border-bottom: 1px solid var(--border-color); }
-.wk-header-cell { text-align: center; padding: .5rem .25rem; font-size: .8rem; font-weight: 700; color: var(--fg-muted); }
-.wk-header-cell.current-day { color: var(--yellow); }
-.wk-header-cell.current-day .wk-day-num { background: var(--yellow); color: #fff; border-radius: var(--radius-sm); width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; }
-.wk-day-name { font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; }
-.wk-day-num { font-size: .95rem; font-weight: 900; margin-top: 2px; }
-.wk-body { display: grid; grid-template-columns: 60px repeat(7, 1fr); max-height: 560px; overflow-y: auto; }
-.wk-time-gutter { background: var(--bg-inset); }
-.wk-time-label { font-size: .7rem; color: var(--fg-faint); text-align: right; padding-right: .5rem; line-height: 1; padding-top: 2px; border-bottom: 1px solid transparent; }
-.wk-day-col { position: relative; border-left: 1px solid var(--border-subtle); min-height: 0; }
-.wk-slot { height: 28px; border-bottom: 1px solid var(--border-subtle); cursor: pointer; transition: background .15s; }
-.wk-slot.wk-slot-hour { border-bottom-color: var(--border-color); }
-.wk-slot:hover { background: var(--primary-light); }
-.wk-slot-feriado, .wk-slot-feriado:hover { background: var(--warning-light); cursor: not-allowed; }
-.feriado-tag { display: inline-block; margin-top: .15rem; padding: 0 .4rem; border-radius: var(--radius-sm); background: var(--warning-light); color: var(--warning); font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+/* Agenda clara: grilla blanca, turnos grandes y encabezado fijo. */
+.agenda-calendar-surface {
+    --bg-surface: #fff; --bg-raised: #fff; --bg-inset: #f8f9fa;
+    --fg: #202124; --fg-muted: #5f6368; --fg-faint: #70757a;
+    --border-color: #dadce0; --border-subtle: #e8eaed; --border-strong: #bdc1c6;
+    --slate-50: #f8f9fa; --slate-100: #f1f3f4; --slate-400: #70757a;
+    --slate-500: #5f6368; --slate-600: #3c4043; --slate-700: #202124;
+    --primary: #00808f; --primary-light: #e0f3f5; --primary-dark: #00616d;
+    --success-light: #e6f4ea; --warning-light: #fef7e0; --danger-light: #fce8e6;
+    background: #fff; color: #202124; color-scheme: light;
+}
+.agenda-calendar-surface .agenda-filters input,
+.agenda-calendar-surface .agenda-filters select,
+.agenda-calendar-surface .nav-arrows .btn { background: #fff; color: #3c4043; border-color: #dadce0; }
+.wk-calendar { border: 1px solid #dadce0; border-radius: 8px; overflow: auto; max-height: 72vh; min-height: 440px; background: #fff; color: #202124; }
+.wk-header, .wk-body { display: grid; grid-template-columns: 72px repeat(7, minmax(145px, 1fr)); min-width: 1087px; }
+.wk-header { position: sticky; top: 0; z-index: 20; background: #fff; border-bottom: 1px solid #dadce0; }
+.wk-header-cell { text-align: center; padding: 12px 4px; color: #5f6368; font-weight: 500; }
+.wk-header-cell.current-day { color: #00808f; }
+.wk-day-name { font-size: 13px; }
+.wk-day-num { font-size: 26px; font-weight: 500; margin: 4px auto 0; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; }
+.wk-header-cell.current-day .wk-day-num { background: #00808f; color: #fff; border-radius: 50%; }
+.wk-time-gutter { position: sticky; left: 0; z-index: 6; background: #fff; }
+.wk-time-label { font-size: 12px; color: #5f6368; text-align: right; padding: 4px 10px 0 0; line-height: 1; border-bottom: 1px solid transparent; }
+.wk-day-col { position: relative; border-left: 1px solid #dadce0; min-height: 0; background: #fff; }
+.wk-slot { height: 48px; border-bottom: 1px solid #eef0f2; cursor: pointer; transition: background .15s; }
+.wk-slot.wk-slot-hour { border-bottom-color: #dadce0; }
+.wk-slot:hover { background: #f0f8f9; }
+.wk-slot-feriado, .wk-slot-feriado:hover { background: #fef7e0; cursor: not-allowed; }
+.feriado-tag { display: inline-block; margin-top: .15rem; padding: 0 .4rem; border-radius: var(--radius-sm); background: var(--warning-light); color: var(--warning); font-size: .65rem; font-weight: 700; }
 .agenda-feriado { background: var(--warning-light); border: 1px solid var(--warning); border-radius: var(--radius); padding: .6rem 1rem; margin-bottom: .75rem; font-size: .85rem; }
-.wk-events-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }
-.wk-event { position: absolute; left: 2px; right: 2px; border-radius: 4px; padding: 2px 5px; font-size: .7rem; line-height: 1.3; cursor: pointer; overflow: hidden; z-index: 5; pointer-events: all; transition: var(--transition); border-left: 3px solid; }
-.wk-event:hover { box-shadow: var(--shadow-md); z-index: 10; }
-.wk-event.status-pending { background: var(--warning-light); border-left-color: var(--warning); color: #92400e; }
-.wk-event.status-confirmed { background: var(--primary-light); border-left-color: var(--primary); color: var(--primary-dark); }
-.wk-event.status-completed { background: var(--success-light); border-left-color: var(--success); color: #065f46; }
-.wk-event.status-cancelled { background: var(--danger-light); border-left-color: var(--danger); color: #991b1b; opacity: .5; }
-.wk-event.status-no_show { background: var(--slate-100); border-left-color: var(--slate-400); color: var(--slate-600); }
-.wk-event.wk-conflict { outline: 2px solid var(--danger); outline-offset: -1px; }
-.wk-conflict-icon { font-size: .6rem; }
-.wk-pri { font-size: .6rem; padding: 0 3px; border-radius: 3px; font-weight: 700; }
-.wk-pri-alta { background: var(--danger-light); color: #991b1b; }
-.wk-pri-media { background: var(--warning-light); color: #92400e; }
-.wk-pri-baja { background: var(--primary-light); color: var(--primary-dark); }
+.wk-events-layer { position: absolute; inset: 0; pointer-events: none; }
+.wk-event { position: absolute; left: 2px; right: 2px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 0; border-left: 4px solid; border-radius: 5px; padding: 4px 7px; font: inherit; font-size: 13px; line-height: 1.25; text-align: left; cursor: pointer; overflow: hidden; z-index: 5; pointer-events: all; }
+.wk-event-time { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.wk-event-name { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-event-compact { flex-direction: row; align-items: center; gap: 5px; padding: 1px 4px; font-size: 12px; }
+.wk-event-compact .wk-event-time { font-size: 12px; }
+.wk-event:hover { box-shadow: 0 2px 6px #20212433; filter: brightness(.97); z-index: 10; }
+.wk-event:focus-visible { outline: 3px solid #1a73e8; outline-offset: 1px; z-index: 10; }
+.wk-event.status-pending { background: #fef0c2; border-left-color: #f9ab00; color: #653c00; }
+.wk-event.status-confirmed { background: #cceaf0; border-left-color: #00808f; color: #084951; }
+.wk-event.status-completed { background: #d7eedc; border-left-color: #188038; color: #174b28; }
+.wk-event.status-cancelled { background: #fce3e0; border-left-color: #c5221f; color: #8c1d18; }
+.wk-event.status-no_show { background: #f1f3f4; border-left-color: #80868b; color: #3c4043; }
+.wk-event.wk-conflict { outline: 2px solid #d93025; outline-offset: -1px; }
+.wk-conflict-icon { font-size: 11px; }
+.wk-pri { font-size: 10px; padding: 0 3px; border-radius: 3px; font-weight: 700; }
+.wk-pri-alta { background: #fce8e6; color: #991b1b; }
+.wk-pri-media { background: #fef7e0; color: #92400e; }
+.wk-pri-baja { background: #e0f3f5; color: #00616d; }
 
 /* Multi-appointment modal */
 .pending-appt-item { display: flex; align-items: center; justify-content: space-between; padding: .5rem .75rem; background: var(--bg-inset); border: 1px solid var(--border-color); border-radius: var(--radius-sm); margin-bottom: .4rem; font-size: .85rem; box-shadow: none; }

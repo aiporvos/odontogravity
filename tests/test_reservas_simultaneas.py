@@ -15,7 +15,7 @@ from backend.services import appointment_service as svc
 from conftest import proximo_dia_habil
 
 
-def test_dos_reservas_que_se_pisan_al_mismo_tiempo(db, clinica, silvestro, murad, monkeypatch,
+def test_dos_reservas_que_se_pisan_al_mismo_tiempo(agenda_general, db, clinica, silvestro, murad, monkeypatch,
                                                   paciente, otro_paciente):
     cuando = proximo_dia_habil()
     # Datos copiados: los hilos no pueden tocar la sesión del test.

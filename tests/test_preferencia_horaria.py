@@ -85,7 +85,7 @@ def test_lo_que_el_paciente_escribe_llega_al_filtro():
     assert desde == 17 * 60
 
 
-def test_la_tarde_del_paciente_no_devuelve_horarios_de_la_manana(
+def test_la_tarde_del_paciente_no_devuelve_horarios_de_la_manana(agenda_general,
     db, clinica, silvestro, paciente
 ):
     from backend.services.appointment_service import get_available_slots, _a_minutos
@@ -97,7 +97,7 @@ def test_la_tarde_del_paciente_no_devuelve_horarios_de_la_manana(
         assert _a_minutos(h) >= 12 * 60 + 30, f"Ofreció {h}, que es de mañana"
 
 
-def test_si_ese_dia_no_hay_tarde_salta_al_siguiente(db, clinica, silvestro, paciente):
+def test_si_ese_dia_no_hay_tarde_salta_al_siguiente(agenda_general, db, clinica, silvestro, paciente):
     """El miércoles la clínica cierra a la tarde: tiene que ofrecer otro día."""
     from datetime import timedelta
     from backend.services.appointment_service import get_available_slots, get_clinic_now

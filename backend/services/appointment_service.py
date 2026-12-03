@@ -931,6 +931,8 @@ def _atiende_en(db: Session, profesional, start: datetime, duration_minutes: int
     tiene sus dias asignados y no atienden juntos: el dia figura como habil
     porque atiende ALGUNO, pero eso no significa que atienda cualquiera.
     """
+    if not profesional or not profesional.is_active or profesional.is_deleted:
+        return False
     ausente = db.query(ProfessionalTimeOff).filter(
         ProfessionalTimeOff.professional_id == profesional.id,
         ProfessionalTimeOff.date == start.date(),
@@ -1034,6 +1036,9 @@ def motivo_no_agendable(db: Session, start: datetime, duration_minutes: int,
     nadie verificaba que el hueco siguiera libre, y dos pacientes distintos
     podian quedar agendados en el mismo horario.
     """
+    if start.minute not in (0, 30) or start.second or start.microsecond:
+        return "Los turnos empiezan únicamente en punto o a y media."
+
     if motivo := motivo_regla_obra_social(obra_social, start):
         return motivo
 
@@ -1058,6 +1063,9 @@ def motivo_no_agendable(db: Session, start: datetime, duration_minutes: int,
     )
     if not dentro:
         return "Ese horario esta fuera del horario de atencion."
+
+    if candidatos and not any(_atiende_en(db, p, start, duration_minutes) for p in candidatos):
+        return "El profesional no atiende en ese día y horario."
 
     del_dia = get_day_appointments(db, start.date(), location)
     return slot_conflict(
@@ -1110,6 +1118,11 @@ def create_appointment_logic(
         nombre = DIAS_SEMANA[start.weekday()] if start.weekday() < len(DIAS_SEMANA) else ""
         return {"error": f"El paciente pidió que no fuera {nombre}. "
                          f"Ofrecele un día que sí le sirva."}
+
+    permitido, preferencia_dia = preferencia_del_dia(preferencia_horaria, start.weekday())
+    rango = interpretar_preferencia(preferencia_dia)
+    if not permitido or (rango and not rango[0] <= start.hour * 60 + start.minute < rango[1]):
+        return {"error": "Ese horario no respeta los días y franjas que pidió el paciente."}
 
     candidatos = find_professionals_for_reason(reason, db)
     if not candidatos:
@@ -1385,19 +1398,15 @@ def _unir_franjas(listas):
 def _franjas_del_profesional(db: Session, professional_id, weekday: int, clinic_shifts):
     """Franjas efectivas de un profesional puntual en un dia de la semana.
 
-    Interseccion de su propia grilla (ProfessionalSchedule) con el horario
-    general de la clinica. Si el profesional no tiene ninguna fila cargada en
-    ProfessionalSchedule (en NINGUN dia), se lo trata como disponible en todo
-    el horario general, para no romper a profesionales que todavia no
-    configuraron sus dias — es el comportamiento que habia antes de que
-    existiera esta tabla.
+    Intersección de su grilla con el horario de la clínica. Sin grilla activa
+    no se puede asegurar cuándo atiende: no se ofrecen ni reservan turnos.
     """
     propias = db.query(ProfessionalSchedule).filter(
         ProfessionalSchedule.professional_id == professional_id,
         ProfessionalSchedule.is_active == True,
     ).all()
     if not propias:
-        return clinic_shifts
+        return []
     del_dia = [(r.start_time, r.end_time) for r in propias if r.weekday == weekday]
     if not del_dia:
         return []  # tiene grilla cargada, pero no trabaja este dia
@@ -1498,6 +1507,27 @@ def dias_excluidos(preferencia) -> set[int]:
     # jueves" descarta los dos, no solo el primero.
     cola = texto[min(posiciones):]
     return {n for dia, n in DIAS_POR_NOMBRE.items() if dia in cola}
+
+
+def preferencia_del_dia(preferencia: str | None, weekday: int):
+    """Conserva alternativas como lunes tarde o martes/miércoles después de 18."""
+    texto = _sin_acentos(preferencia or "").lower()
+    dias = list(re.finditer(r"\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b", texto))
+    if len(dias) < 2 or dias_excluidos(texto):
+        return True, preferencia
+    for i, dia in enumerate(dias):
+        if DIAS_POR_NOMBRE[dia.group()] != weekday:
+            continue
+        fin = dias[i + 1].start() if i + 1 < len(dias) else len(texto)
+        franja = texto[dia.end():fin]
+        # "martes, miércoles después de 18": la franja vale para ambos.
+        j = i
+        while not re.sub(r"[\s,;/oy]+", "", franja) and j + 1 < len(dias):
+            j += 1
+            fin = dias[j + 1].start() if j + 1 < len(dias) else len(texto)
+            franja = texto[dias[j].end():fin]
+        return True, franja
+    return False, None
 
 
 def interpretar_preferencia(preferencia):
@@ -1617,7 +1647,8 @@ def get_available_slots(db: Session, target_date: str, location: str, reason: st
     if fecha_pedida is None:
         fecha_pedida = day
 
-    rango = interpretar_preferencia(preferencia_horaria)
+    dia_permitido, preferencia_dia = preferencia_del_dia(preferencia_horaria, day.weekday())
+    rango = interpretar_preferencia(preferencia_dia)
 
     def siguiente(motivo):
         """Prueba el dia siguiente, recordando por que se salteo el primero."""
@@ -1650,6 +1681,10 @@ def get_available_slots(db: Session, target_date: str, location: str, reason: st
         }
 
     weekday = day.weekday() # 0=Mon, 2=Wed
+    if not dia_permitido:
+        if recursive_depth < MAX_DIAS_BUSQUEDA:
+            return siguiente("ese día no está entre los que te sirven")
+        return respuesta([], "No hay turnos en los días y franjas que pediste.")
 
     # Dias que el paciente descarto ("menos martes y jueves"). Es una
     # restriccion dura: no se afloja sola. Si no queda ningun dia, el que
@@ -1748,16 +1783,21 @@ def get_available_slots(db: Session, target_date: str, location: str, reason: st
     available_slots = []
     for shift_start_time, shift_end_time in shifts:
         current = datetime.combine(day, shift_start_time)
+        # La duración ocupa sillón; los comienzos siempre van cada media hora.
+        if current.minute % 30 or current.second or current.microsecond:
+            current = current.replace(second=0, microsecond=0) + timedelta(
+                minutes=30 - current.minute % 30)
         shift_end = datetime.combine(day, shift_end_time)
         
         while current + timedelta(minutes=duration_minutes) <= shift_end:
             conflicto = slot_conflict(existing, current, duration_minutes, chairs, prof_ids,
                                       de_todas_las_sedes=todas_las_sedes)
 
-            if not conflicto and current > clinic_now:
+            if (not conflicto and current > clinic_now
+                    and any(_atiende_en(db, p, current, duration_minutes) for p in candidatos)):
                 available_slots.append(current.strftime("%H:%M"))
             
-            current += timedelta(minutes=duration_minutes)
+            current += timedelta(minutes=30)
     
     # Filtrar por la franja que pidio el paciente ("a la tarde", "despues de
     # las 18:45"). Si con el filtro no queda nada pero el dia SI tenia turnos,

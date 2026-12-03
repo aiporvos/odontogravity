@@ -42,7 +42,7 @@ def titular(db):
 
 # ── El caso que estaba mal ──────────────────────────────────────────────────
 
-def test_el_familiar_no_hereda_el_dni_del_titular(db, clinica, silvestro, titular):
+def test_el_familiar_no_hereda_el_dni_del_titular(agenda_general, db, clinica, silvestro, titular):
     _pedir(db, "Morena", "Funes")
 
     morena = db.query(Patient).filter(Patient.first_name == "Morena").first()
@@ -52,7 +52,7 @@ def test_el_familiar_no_hereda_el_dni_del_titular(db, clinica, silvestro, titula
     assert morena.dni is None, "Le puso el DNI de otra persona"
 
 
-def test_el_turno_del_familiar_no_queda_en_la_ficha_del_titular(
+def test_el_turno_del_familiar_no_queda_en_la_ficha_del_titular(agenda_general,
     db, clinica, silvestro, titular
 ):
     r = _pedir(db, "Morena", "Funes")
@@ -63,7 +63,7 @@ def test_el_turno_del_familiar_no_queda_en_la_ficha_del_titular(
     )
 
 
-def test_no_le_toca_la_ficha_al_titular(db, clinica, silvestro, titular):
+def test_no_le_toca_la_ficha_al_titular(agenda_general, db, clinica, silvestro, titular):
     _pedir(db, "Morena", "Funes")
     db.refresh(titular)
     assert titular.first_name == "Claudio"
@@ -73,7 +73,7 @@ def test_no_le_toca_la_ficha_al_titular(db, clinica, silvestro, titular):
 
 # ── Lo que tiene que seguir andando ─────────────────────────────────────────
 
-def test_sin_nombre_el_turno_es_para_quien_usa_el_telefono(
+def test_sin_nombre_el_turno_es_para_quien_usa_el_telefono(agenda_general,
     db, clinica, silvestro, titular
 ):
     """El caso normal: el paciente de siempre pide turno y no dice su nombre."""
@@ -83,7 +83,7 @@ def test_sin_nombre_el_turno_es_para_quien_usa_el_telefono(
     assert turno.patient_id == titular.id
 
 
-def test_con_su_propio_nombre_usa_su_ficha(db, clinica, silvestro, titular):
+def test_con_su_propio_nombre_usa_su_ficha(agenda_general, db, clinica, silvestro, titular):
     r = _pedir(db, "Claudio", "Luna")
     turno = db.query(Appointment).filter(
         Appointment.id == r["appointment_id"]).first()
@@ -91,7 +91,7 @@ def test_con_su_propio_nombre_usa_su_ficha(db, clinica, silvestro, titular):
     assert db.query(Patient).filter(Patient.last_name == "Luna").count() == 1
 
 
-def test_el_nombre_al_reves_sigue_siendo_la_misma_persona(
+def test_el_nombre_al_reves_sigue_siendo_la_misma_persona(agenda_general,
     db, clinica, silvestro, titular
 ):
     """La agenda de papel escribe "Luna Claudio"; es el mismo."""
@@ -101,7 +101,7 @@ def test_el_nombre_al_reves_sigue_siendo_la_misma_persona(
     assert turno.patient_id == titular.id
 
 
-def test_dos_familiares_tienen_dos_fichas(db, clinica, silvestro, titular):
+def test_dos_familiares_tienen_dos_fichas(agenda_general, db, clinica, silvestro, titular):
     from datetime import timedelta
     cuando = proximo_dia_habil()
     _pedir(db, "Morena", "Funes", cuando)
@@ -112,7 +112,7 @@ def test_dos_familiares_tienen_dos_fichas(db, clinica, silvestro, titular):
     assert len(ids) == 2, "Los dos turnos quedaron en la misma ficha"
 
 
-def test_con_varios_en_el_telefono_y_nombre_dado_no_pregunta(
+def test_con_varios_en_el_telefono_y_nombre_dado_no_pregunta(agenda_general,
     db, clinica, silvestro, titular
 ):
     """Si el bot ya dijo de quién es el turno, no hay nada que preguntar."""
@@ -126,7 +126,7 @@ def test_con_varios_en_el_telefono_y_nombre_dado_no_pregunta(
     assert turno.patient_id == titular.id
 
 
-def test_con_varios_en_el_telefono_y_sin_nombre_si_pregunta(
+def test_con_varios_en_el_telefono_y_sin_nombre_si_pregunta(agenda_general,
     db, clinica, silvestro, titular
 ):
     """Ahí sí es ambiguo: hay que preguntar, no adivinar."""
@@ -141,7 +141,7 @@ def test_con_varios_en_el_telefono_y_sin_nombre_si_pregunta(
 
 # ── Simulación con IA real, 22/10 ───────────────────────────────────────────
 
-def test_el_familiar_sin_apellido_pide_el_apellido(db, clinica, silvestro, titular):
+def test_el_familiar_sin_apellido_pide_el_apellido(agenda_general, db, clinica, silvestro, titular):
     """«Tomás» solo recibía «este número ya tiene una ficha» y el bot mandaba a llamar."""
     with pytest.raises(HTTPException) as e:
         _pedir(db, nombre="Tomás")
@@ -153,7 +153,7 @@ def test_el_familiar_sin_apellido_pide_el_apellido(db, clinica, silvestro, titul
     ("Tu nombre", "Tu apellido"), ("Tu esposa", "Torres"), ("Paula", "Apellido"),
     ("PACIENTE", "Luna"),
 ])
-def test_no_se_agenda_con_un_nombre_de_relleno(db, clinica, silvestro, titular, nombre, apellido):
+def test_no_se_agenda_con_un_nombre_de_relleno(agenda_general, db, clinica, silvestro, titular, nombre, apellido):
     with pytest.raises(HTTPException) as e:
         _pedir(db, nombre=nombre, apellido=apellido)
     assert e.value.status_code == 400 and "no es un nombre real" in e.value.detail

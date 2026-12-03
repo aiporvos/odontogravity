@@ -252,3 +252,17 @@ def turno(db, paciente, profesional, cuando, duracion=30, location="San Rafael",
     db.commit()
     db.refresh(a)
     return a
+
+
+@pytest.fixture
+def agenda_general(db, clinica, silvestro, murad):
+    """Agenda explícita para tests de identidad/cupos, sin reglas por profesional.
+
+    Los tests de días propios cargan sus grillas particulares y no la usan.
+    """
+    from backend.models.schedule import ProfessionalSchedule
+    for prof in (silvestro, murad):
+        for franja in db.query(ClinicSchedule).filter(ClinicSchedule.is_active == True).all():
+            db.add(ProfessionalSchedule(professional_id=prof.id, weekday=franja.weekday,
+                                        start_time=franja.start_time, end_time=franja.end_time))
+    db.commit()

@@ -32,9 +32,8 @@ class ProfessionalSchedule(Base):
     ClinicSchedule (el horario general) lo que define cuándo se puede agendar
     con CADA profesional.
 
-    Un profesional sin ninguna fila acá se trata como disponible en todo el
-    horario general de la clínica (comportamiento previo, para no romper
-    profesionales que todavía no tienen su grilla cargada).
+    Sin una grilla activa no se ofrecen ni reservan turnos: el horario general
+    de la clínica no demuestra cuándo atiende un profesional particular.
     """
     __tablename__ = "professional_schedule"
 

@@ -28,7 +28,7 @@ def _activos(db, paciente):
     ).count()
 
 
-def test_un_segundo_turno_igual_no_se_crea(db, clinica, silvestro, paciente):
+def test_un_segundo_turno_igual_no_se_crea(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     assert _agendar(db, paciente, cuando, "Extracción").get("status") == "ok"
 
@@ -38,7 +38,7 @@ def test_un_segundo_turno_igual_no_se_crea(db, clinica, silvestro, paciente):
     assert _activos(db, paciente) == 1
 
 
-def test_el_mismo_motivo_dicho_distinto_tambien_cuenta(db, clinica, silvestro, paciente):
+def test_el_mismo_motivo_dicho_distinto_tambien_cuenta(agenda_general, db, clinica, silvestro, paciente):
     from backend.models.tipo_consulta import TipoConsulta
     db.add(TipoConsulta(nombre="Extracción", duracion_minutos=30, especialidad="Extracción",
                         sinonimos=["extraccion", "sacar", "muela"]))
@@ -49,14 +49,14 @@ def test_el_mismo_motivo_dicho_distinto_tambien_cuenta(db, clinica, silvestro, p
     assert "error" in r
 
 
-def test_otro_motivo_si_se_agenda(db, clinica, silvestro, murad, paciente):
+def test_otro_motivo_si_se_agenda(agenda_general, db, clinica, silvestro, murad, paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, murad, cuando, duracion=30, reason="Ortodoncia")
     r = _agendar(db, paciente, cuando + timedelta(hours=1), "Extracción")
     assert r.get("status") == "ok", r
 
 
-def test_un_turno_pasado_o_cancelado_no_bloquea(db, clinica, silvestro, paciente):
+def test_un_turno_pasado_o_cancelado_no_bloquea(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, reason="Extracción",
           status=AppointmentStatus.cancelled)
@@ -64,7 +64,7 @@ def test_un_turno_pasado_o_cancelado_no_bloquea(db, clinica, silvestro, paciente
     assert r.get("status") == "ok", r
 
 
-def test_el_familiar_con_el_mismo_telefono_tiene_su_propio_turno(db, clinica, silvestro, paciente):
+def test_el_familiar_con_el_mismo_telefono_tiene_su_propio_turno(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, reason="Extracción")
     r = _agendar(db, paciente, cuando + timedelta(hours=1), "Extracción",
@@ -72,7 +72,7 @@ def test_el_familiar_con_el_mismo_telefono_tiene_su_propio_turno(db, clinica, si
     assert r.get("status") == "ok", r
 
 
-def test_desde_el_panel_se_puede_cargar_otro(db, clinica, silvestro, paciente):
+def test_desde_el_panel_se_puede_cargar_otro(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, reason="Extracción")
     r = _agendar(db, paciente, cuando + timedelta(hours=1), "Extracción",

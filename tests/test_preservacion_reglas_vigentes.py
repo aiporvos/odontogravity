@@ -45,7 +45,7 @@ def test_sillon_con_valor_invalido_vale_uno(db, valor):
     assert get_chairs_per_location(db) == 1
 
 
-def test_otro_profesional_no_entra_si_se_pisa_el_intervalo(
+def test_otro_profesional_no_entra_si_se_pisa_el_intervalo(agenda_general,
     db, clinica, silvestro, murad, paciente, otro_paciente
 ):
     """Murad con conducto de 1 h a las 10:00: Silvestro no puede atender a las
@@ -57,7 +57,7 @@ def test_otro_profesional_no_entra_si_se_pisa_el_intervalo(
     assert "error" in r, f"Un solo sillón: no entra un turno a las 10:30: {r}"
 
 
-def test_tampoco_si_termina_adentro_del_otro(
+def test_tampoco_si_termina_adentro_del_otro(agenda_general,
     db, clinica, silvestro, murad, paciente, otro_paciente
 ):
     """Extracción de 30' a las 9:45 termina 10:15, encima del turno de 10:00."""
@@ -68,7 +68,7 @@ def test_tampoco_si_termina_adentro_del_otro(
     assert "error" in r, f"Se pisa el final con el inicio del otro: {r}"
 
 
-def test_turnos_contiguos_si_entran(db, clinica, silvestro, paciente, otro_paciente):
+def test_turnos_contiguos_si_entran(agenda_general, db, clinica, silvestro, paciente, otro_paciente):
     """No sobre-bloquear: 10:00-10:30 y 10:30 en adelante no se pisan."""
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, duracion=30, reason="Extracción")
@@ -77,7 +77,7 @@ def test_turnos_contiguos_si_entran(db, clinica, silvestro, paciente, otro_pacie
     assert r.get("status") == "ok", f"Contiguo debería entrar: {r}"
 
 
-def test_slot_conflict_mira_el_intervalo_completo(db, clinica, silvestro, paciente):
+def test_slot_conflict_mira_el_intervalo_completo(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     existente = turno(db, paciente, silvestro, cuando, duracion=60, reason="Conducto")
     adentro = cuando + timedelta(minutes=45)

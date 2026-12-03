@@ -37,7 +37,7 @@ Router.register('agenda', async (container) => {
             </div>
         </div>
 
-        <div class="card">
+        <div class="card agenda-calendar-surface">
             <div class="agenda-filters">
                 <div class="nav-arrows" style="display:flex; align-items:center; gap:.5rem; margin-right:1rem;">
                     <button class="btn btn-icon btn-sm" id="cal-prev">‹</button>
@@ -345,7 +345,7 @@ Router.register('agenda', async (container) => {
                 const days = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
                 const startDate = new Date(dateFrom.split('T')[0] + 'T12:00:00');
                 const START_HOUR = 8, END_HOUR = 21;
-                const SLOT_H = 28;
+                const SLOT_H = 48; // cada media hora ocupa 48 px, también al posicionar turnos
 
                 // Header row
                 let hdrHtml = '<div class="wk-time-gutter wk-header-cell"></div>';
@@ -396,7 +396,7 @@ Router.register('agenda', async (container) => {
                         if (mins < 0) return;
                         const top = mins * SLOT_H / 30;
                         const dur = a.duration_minutes || 30;
-                        const height = Math.max(dur * SLOT_H / 30, SLOT_H);
+                        const height = Math.max(dur * SLOT_H / 30, 24);
                         const esSobreturno = a.is_overbooking === true || sobreturnoIds.has(a.id);
                         const pri = a.treatment_priority || '';
                         const { columna, columnas } = ubicacion.get(a.id) || { columna: 0, columnas: 1 };
@@ -404,11 +404,12 @@ Router.register('agenda', async (container) => {
                         // `right:auto` porque la regla de .wk-event fija right:2px
                         // para ocupar todo el ancho.
                         const lado = `left:calc(${columna * ancho}% + 2px);width:calc(${ancho}% - 4px);right:auto;`;
-                        eventsHtml += `<div class="wk-event status-${a.status} ${esSobreturno ? 'wk-conflict' : ''}" style="top:${top}px;height:${height}px;${lado}" onclick="AgendaPage.showAppointment('${a.id}')">
-                            <strong>${UI.formatTime(a.start_time)}</strong> ${a.patient ? UI.escape(a.patient.last_name) : ''}
-                            ${esSobreturno ? '<span class="wk-conflict-icon" title="Sobreturno">🔶</span>' : ''}
-                            ${pri ? `<span class="wk-pri wk-pri-${pri.toLowerCase()}">${pri}</span>` : ''}
-                        </div>`;
+                        const paciente = a.patient ? `${a.patient.last_name}, ${a.patient.first_name}` : 'Paciente';
+                        const detalle = `${UI.formatTime(a.start_time)} · ${paciente} · ${a.professional?.full_name || ''} · ${a.reason || ''}`;
+                        eventsHtml += `<button type="button" class="wk-event status-${a.status} ${height < 40 ? 'wk-event-compact' : ''} ${esSobreturno ? 'wk-conflict' : ''}" style="top:${top}px;height:${height - 2}px;${lado}" title="${UI.escape(detalle)}" aria-label="${UI.escape(detalle)}" onclick="AgendaPage.showAppointment('${a.id}')">
+                            <span class="wk-event-time">${UI.formatTime(a.start_time)} ${esSobreturno ? '<span class="wk-conflict-icon" title="Sobreturno">🔶</span>' : ''} ${pri ? `<span class="wk-pri wk-pri-${pri.toLowerCase()}">${pri}</span>` : ''}</span>
+                            <span class="wk-event-name">${UI.escape(paciente)}</span>
+                        </button>`;
                     });
 
                     bodyHtml += `<div class="wk-day-col" data-date="${iso}">${slotsHtml}<div class="wk-events-layer">${eventsHtml}</div></div>`;

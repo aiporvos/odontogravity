@@ -20,7 +20,7 @@ def _grilla(db, prof, dias):
     db.commit()
 
 
-def test_horario_ocupado_sugiere_los_libres_del_dia(db, clinica, silvestro, paciente, otro_paciente):
+def test_horario_ocupado_sugiere_los_libres_del_dia(agenda_general, db, clinica, silvestro, paciente, otro_paciente):
     cuando = proximo_dia_habil()
     agendar = lambda p: create_appointment_logic(  # noqa: E731
         db, p.first_name, p.last_name, p.dni, "", "Extracción", "San Rafael",

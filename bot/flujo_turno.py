@@ -80,9 +80,8 @@ def _botones_horarios(t: dict):
 
     - Uno o dos: botones a la vista (la hora + "Otro día").
     - Más: lista nativa de WhatsApp con el botón "Ver horarios"; cada fila es
-      la hora y abajo el día y el profesional (pedido de Claudio 30/11). La
-      lista numerada sigue en el texto para quien prefiera escribir el número
-      (gente mayor que no abre listas, pedido del 25/11).
+      la hora y abajo el día y el profesional. Una sola instrucción: tocar.
+      Los números escritos siguen aceptándose por compatibilidad.
     """
     o = t.get("oferta") or {}
     slots = o.get("slots") or []
@@ -124,14 +123,14 @@ _NUMEROS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7
 
 
 def _como_elegir(t: dict) -> str:
-    """Lista numerada, toda a la vista: lo más claro para gente mayor (Claudio
-    25/11). WhatsApp no deja mostrar una lista ya desplegada."""
+    """Una sola acción para elegir. WhatsApp abre la lista al tocar el botón."""
     slots = (t.get("oferta") or {}).get("slots") or []
     if not slots:
         return ""
-    filas = "\n".join(f"{_NUMEROS[i]} {h}" for i, h in enumerate(slots[:9]))
-    return (f" Horarios libres:\n\n{filas}\n\n✍️ Respondé con el *número* (por ejemplo *1*), o tocá "
-            f"*Ver horarios* 👇 y elegí la hora. Si ninguno te sirve, elegí *Otro día*.")
+    if len(slots) <= 2:
+        return " Tocá abajo la hora que te sirve 👇 Si no, tocá *Otro día*."
+    return " Tocá *Ver horarios* 👇 y después la hora que te sirve en la lista. " \
+           "Si ninguno te sirve, tocá *Otro día*."
 
 CLAVE_PREVIO = "turno_previo"   # "ya tenía turno": buscar y asociar el existente
 
@@ -544,6 +543,15 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         # y volvía a ofrecer el mismo día (chat real 25/11).
         datos.update(dia=None, hora=None, quiere_otro_dia=True)
 
+    # Continuidad de tratamiento: la secretaria verifica la etapa/autorización.
+    n_mensaje = _norm(mensaje)
+    if (re.search(r"ya (?:tengo|estan|están).*(?:estudios|radiografia)", n_mensaje)
+            and re.search(r"tratamiento|doctora|doctor", n_mensaje)) or (
+            "pami" in n_mensaje and re.search(r"medidas|mordida|autoriz|historia clinica|\bhc\b", n_mensaje)):
+        set_opciones_ofrecidas(None)
+        return (_texto_llamar("Para seguir con ese tratamiento, la secretaria necesita revisar "
+                              "los estudios y la autorización."), None, _cerrar_pedido(estado))
+
     # Trámites: firmar la historia clínica, retirar la prótesis. No es turno.
     que = es_tramite(mensaje) or ("eso" if intencion == "tramite_consultorio" else None)
     if que:
@@ -609,6 +617,11 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
             set_opciones_ofrecidas(None)
             return ("Ya le pasé tu consulta a la secretaria 😊 Te responde por este mismo chat "
                     "apenas pueda, así no se duplica nada."), tomar_opciones_ofrecidas(), estado
+        if intencion == "reprogramar_turno":
+            fechas = re.search(r"\bturno\b.*?\b(?:de|del)\s+(?:(?:mi|su)\s+.+?\s+de\s+)?(.+?)\s+para\s+(.+)", mensaje, re.I)
+            if fechas:
+                datos["dia"] = fechas.group(1).strip()
+                p["dia_nuevo"] = re.sub(r"\bq\b", "que", fechas.group(2).strip(), flags=re.I)
         p["ya_llamo"] = bool(estado.get("previo_llamar"))
         r = _turno_previo(p, datos, mensaje, telefono)
         if r[0] == "respuesta":
@@ -821,12 +834,16 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
                 + _texto_llamar(), None)
 
     def asociar(turno: dict, cambiar: bool):
+        if turno.get("requiere_revision"):
+            return ("respuesta", "El turno que figura necesita que la secretaria revise "
+                    "el profesional y el horario antes de confirmarlo. " + _texto_llamar(), None)
         cuando = datetime.fromisoformat(turno["date"])
         turno["fecha_texto"] = fecha_en_palabras(cuando.date())
         turno["hora"] = cuando.strftime("%H:%M")
         if cambiar:
-            return ("reprogramar", _t_para_reprogramar(turno, {**d, "preferencia_horaria":
-                                                                d.get("preferencia_horaria") or p.get("preferencia")}))
+            return ("reprogramar", _t_para_reprogramar(turno, {**d,
+                "dia": p.get("dia_nuevo") or d.get("dia"),
+                "preferencia_horaria": d.get("preferencia_horaria") or p.get("preferencia")}))
         if p.get("cancelar"):
             set_opciones_ofrecidas([BOTON_CANCELAR_SI, BOTON_NO], siempre=True, tipo="botones")
             return ("respuesta", f"¿Confirmás que cancelo el turno de "
@@ -876,6 +893,8 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
                 "requester_phone": telefono}, timeout=15)
         except Exception:
             estado_http, r = 0, {}
+        if estado_http == 200 and r.get("estado") == "requiere_revision":
+            return asociar({"requiere_revision": True}, False)
         if estado_http == 200 and r.get("estado") == "asociado":
             return asociar(r["turno"], p.get("cambiar"))
         return llamar()
@@ -914,12 +933,22 @@ def _turno_previo(p: dict, d: dict, mensaje: str, telefono: str):
     if p.get("esperando") == "confirmar":
         turno = p["turno"]
         if _es(mensaje, BOTON_CONFIRMO) or d.get("respuesta_si_no") == "si":
+            try:
+                estado_http, _r = _post("/api/bot/confirm", {
+                    "appointment_id": turno["id"], "requester_phone": telefono,
+                    "expected_start_time": turno["date"],
+                    "expected_professional": turno["professional"]}, timeout=15)
+            except Exception:
+                estado_http = 0
+            if estado_http != 200:
+                return asociar({"requiere_revision": True}, False)
             return ("respuesta", f"¡Perfecto! 😊 Queda confirmado: te esperamos el "
                     f"*{turno['fecha_texto']} a las {turno['hora']}* con {turno['professional']}.", None)
         if _es(mensaje, BOTON_CAMBIAR) or d.get("respuesta_si_no") == "no" \
                 or d.get("quiere_otro_dia") or d.get("dia") or d.get("intencion") == "reprogramar_turno":
-            return ("reprogramar", _t_para_reprogramar(turno, {**d, "preferencia_horaria":
-                                                                d.get("preferencia_horaria") or p.get("preferencia")}))
+            return ("reprogramar", _t_para_reprogramar(turno, {**d,
+                "dia": p.get("dia_nuevo") or d.get("dia"),
+                "preferencia_horaria": d.get("preferencia_horaria") or p.get("preferencia")}))
         set_opciones_ofrecidas([BOTON_CONFIRMO, BOTON_CAMBIAR], siempre=True, tipo="botones")
         return ("respuesta", "¿Lo confirmás o querés cambiarlo?", p)
 
@@ -1075,7 +1104,12 @@ def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
             t["dia"] = iso
             t.pop("oferta", None)
             t.pop("pide_dia", None)
-    if d.get("preferencia_horaria") and d["preferencia_horaria"] != t.get("preferencia_horaria"):
+    dias_dichos = re.findall(r"\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b", _norm(mensaje))
+    if len(dias_dichos) >= 2:
+        # El modelo tendía a quedarse solo con "lunes" y perder las alternativas.
+        t["preferencia_horaria"] = mensaje
+        t.pop("oferta", None)
+    elif d.get("preferencia_horaria") and d["preferencia_horaria"] != t.get("preferencia_horaria"):
         t["preferencia_horaria"] = d["preferencia_horaria"]
         t.pop("oferta", None)
     profesional = d.get("profesional")

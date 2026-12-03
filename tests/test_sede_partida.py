@@ -46,7 +46,7 @@ def test_no_junta_sedes_distintas(a, b):
 
 # ── El efecto sobre la ocupación ────────────────────────────────────────────
 
-def test_ve_los_turnos_de_la_sede_escrita_distinto(db, clinica, silvestro, paciente):
+def test_ve_los_turnos_de_la_sede_escrita_distinto(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, location="silprodent")
 
@@ -54,7 +54,7 @@ def test_ve_los_turnos_de_la_sede_escrita_distinto(db, clinica, silvestro, pacie
     assert len(vistos) == 1, "Una diferencia de mayúsculas escondió el turno"
 
 
-def test_no_ofrece_un_horario_ocupado_en_la_sede_escrita_distinto(
+def test_no_ofrece_un_horario_ocupado_en_la_sede_escrita_distinto(agenda_general,
     db, clinica, silvestro, murad, paciente
 ):
     """Una diferencia de grafía no puede liberar un horario ocupado."""
@@ -69,7 +69,7 @@ def test_no_ofrece_un_horario_ocupado_en_la_sede_escrita_distinto(
     )
 
 
-def test_dos_nombres_distintos_siguen_siendo_dos_agendas(
+def test_dos_nombres_distintos_siguen_siendo_dos_agendas(agenda_general,
     db, clinica, silvestro, paciente
 ):
     """Lo que el código NO puede arreglar solo, y hay que decirlo.
@@ -91,7 +91,7 @@ def test_dos_nombres_distintos_siguen_siendo_dos_agendas(
     )
 
 
-def test_una_sede_de_verdad_distinta_sigue_siendo_independiente(
+def test_una_sede_de_verdad_distinta_sigue_siendo_independiente(agenda_general,
     db, clinica, silvestro, paciente
 ):
     """Alvear es otro lugar: su ocupación no bloquea San Rafael."""
@@ -103,7 +103,7 @@ def test_una_sede_de_verdad_distinta_sigue_siendo_independiente(
 
 # ── Con una sola sede, el backend la resuelve y el bot no puede errarle ─────
 
-def test_con_una_sola_sede_activa_esa_gana(db, clinica):
+def test_con_una_sola_sede_activa_esa_gana(agenda_general, db, clinica):
     from backend.services.appointment_service import sede_efectiva, sede_por_defecto
     assert sede_por_defecto(db) == "San Rafael"
     # Mande lo que mande el bot, la única sede activa es la que vale.
@@ -113,7 +113,7 @@ def test_con_una_sola_sede_activa_esa_gana(db, clinica):
     assert sede_efectiva(db, "") == "San Rafael"
 
 
-def test_con_dos_sedes_activas_vuelve_a_mandar_el_parametro(db, clinica):
+def test_con_dos_sedes_activas_vuelve_a_mandar_el_parametro(agenda_general, db, clinica):
     from backend.models.clinic_location import ClinicLocation
     from backend.services.appointment_service import sede_efectiva, sede_por_defecto
 
@@ -130,7 +130,7 @@ def test_sin_ninguna_sede_activa_no_inventa(db):
     assert sede_efectiva(db, "lo que sea") == "lo que sea"
 
 
-def test_el_turno_del_bot_queda_en_la_sede_del_sistema(db, clinica, silvestro, paciente):
+def test_el_turno_del_bot_queda_en_la_sede_del_sistema(agenda_general, db, clinica, silvestro, paciente):
     """Aunque el bot mande otro nombre, el turno no puede caer en otra agenda."""
     from backend.models.appointment import Appointment
     from backend.routers.bot_routes import bot_create_appointment

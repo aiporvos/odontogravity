@@ -59,7 +59,7 @@ def test_la_restriccion_exclude_existe(db):
     )
 
 
-def test_la_base_rechaza_un_solapamiento_no_marcado(db, clinica, silvestro, paciente):
+def test_la_base_rechaza_un_solapamiento_no_marcado(agenda_general, db, clinica, silvestro, paciente):
     """La ultima barrera: aunque el codigo se equivoque, la base no deja pasar."""
     from sqlalchemy.exc import IntegrityError
     cuando = proximo_dia_habil()
@@ -77,7 +77,7 @@ def test_la_base_rechaza_un_solapamiento_no_marcado(db, clinica, silvestro, paci
 
 # ── Sin insistir, el horario ocupado se sigue rechazando ────────────────────
 
-def test_el_horario_ocupado_se_rechaza_por_default(
+def test_el_horario_ocupado_se_rechaza_por_default(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     cuando = proximo_dia_habil()
@@ -88,7 +88,7 @@ def test_el_horario_ocupado_se_rechaza_por_default(
     assert e.value.status_code == 409
 
 
-def test_el_rechazo_avisa_que_se_puede_cargar_como_sobreturno(
+def test_el_rechazo_avisa_que_se_puede_cargar_como_sobreturno(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     """Es lo que le permite al panel ofrecer la salida en vez de dejar sin nada."""
@@ -103,7 +103,7 @@ def test_el_rechazo_avisa_que_se_puede_cargar_como_sobreturno(
 
 # ── Insistiendo, entra y queda marcado ──────────────────────────────────────
 
-def test_con_force_entra_y_queda_marcado(
+def test_con_force_entra_y_queda_marcado(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     cuando = proximo_dia_habil()
@@ -117,7 +117,7 @@ def test_con_force_entra_y_queda_marcado(
     )
 
 
-def test_tambien_con_solapamiento_parcial(
+def test_tambien_con_solapamiento_parcial(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     """No hace falta que empiecen a la misma hora para pisarse."""
@@ -129,7 +129,7 @@ def test_tambien_con_solapamiento_parcial(
     assert segundo.is_overbooking is True
 
 
-def test_forzar_un_horario_libre_no_crea_ningun_sobreturno(
+def test_forzar_un_horario_libre_no_crea_ningun_sobreturno(agenda_general,
     db, clinica, silvestro, paciente
 ):
     """La marca sale de que HAYA habido conflicto, no de que se mande force."""
@@ -137,7 +137,7 @@ def test_forzar_un_horario_libre_no_crea_ningun_sobreturno(
     assert a.is_overbooking is False
 
 
-def test_se_pueden_apilar_varios(db, clinica, silvestro, paciente, otro_paciente):
+def test_se_pueden_apilar_varios(agenda_general, db, clinica, silvestro, paciente, otro_paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando)
     _alta(db, otro_paciente, silvestro, cuando, force=True)
@@ -151,7 +151,7 @@ def test_se_pueden_apilar_varios(db, clinica, silvestro, paciente, otro_paciente
 
 # ── Un sobreturno no le abre la puerta a la doble reserva accidental ────────
 
-def test_el_sobreturno_no_habilita_al_siguiente_sin_insistir(
+def test_el_sobreturno_no_habilita_al_siguiente_sin_insistir(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     """Cargar uno a proposito no deja el horario libre para cualquiera."""
@@ -164,7 +164,7 @@ def test_el_sobreturno_no_habilita_al_siguiente_sin_insistir(
     assert e.value.status_code == 409
 
 
-def test_el_bot_no_puede_hacer_sobreturnos(
+def test_el_bot_no_puede_hacer_sobreturnos(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     """El flujo del bot no expone force: sigue sin poder pisar un horario."""
@@ -184,7 +184,7 @@ def test_el_bot_no_puede_hacer_sobreturnos(
 # ── La marca se recalcula al mover el turno ─────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_mover_un_sobreturno_a_un_horario_libre_lo_deja_de_ser(
+async def test_mover_un_sobreturno_a_un_horario_libre_lo_deja_de_ser(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     from datetime import timedelta
@@ -201,7 +201,7 @@ async def test_mover_un_sobreturno_a_un_horario_libre_lo_deja_de_ser(
 
 
 @pytest.mark.asyncio
-async def test_mover_un_turno_normal_encima_de_otro_pide_insistir(
+async def test_mover_un_turno_normal_encima_de_otro_pide_insistir(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     from datetime import timedelta
@@ -228,7 +228,7 @@ async def test_mover_un_turno_normal_encima_de_otro_pide_insistir(
 # turno, y recepción puede legítimamente mover a un horario ocupado un turno que
 # el bot había creado. Lo que se exige es que haya una persona que lo autorizó.
 
-def test_la_base_rechaza_un_sobreturno_sin_autorizacion(db, clinica, silvestro, paciente):
+def test_la_base_rechaza_un_sobreturno_sin_autorizacion(agenda_general, db, clinica, silvestro, paciente):
     from sqlalchemy.exc import IntegrityError
 
     db.add(Appointment(
@@ -243,7 +243,7 @@ def test_la_base_rechaza_un_sobreturno_sin_autorizacion(db, clinica, silvestro, 
     db.rollback()
 
 
-def test_con_autorizacion_entra(db, clinica, silvestro, paciente):
+def test_con_autorizacion_entra(agenda_general, db, clinica, silvestro, paciente):
     db.add(Appointment(
         patient_id=paciente.id, professional_id=silvestro.id,
         start_time=proximo_dia_habil(), duration_minutes=30,
@@ -254,7 +254,7 @@ def test_con_autorizacion_entra(db, clinica, silvestro, paciente):
     db.commit()   # no levanta
 
 
-def test_el_panel_deja_registrado_quien_autorizo(db, clinica, silvestro, paciente, otro_paciente):
+def test_el_panel_deja_registrado_quien_autorizo(agenda_general, db, clinica, silvestro, paciente, otro_paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando)
     sobre = _alta(db, otro_paciente, silvestro, cuando, force=True)
@@ -265,14 +265,14 @@ def test_el_panel_deja_registrado_quien_autorizo(db, clinica, silvestro, pacient
     )
 
 
-def test_un_turno_normal_no_queda_con_autorizacion(db, clinica, silvestro, paciente):
+def test_un_turno_normal_no_queda_con_autorizacion(agenda_general, db, clinica, silvestro, paciente):
     a = _alta(db, paciente, silvestro, proximo_dia_habil())
     assert a.is_overbooking is False
     assert a.overbooking_autorizado_por is None
 
 
 @pytest.mark.asyncio
-async def test_al_moverlo_a_un_horario_libre_se_limpia(
+async def test_al_moverlo_a_un_horario_libre_se_limpia(agenda_general,
     db, clinica, silvestro, paciente, otro_paciente
 ):
     """Deja de ser sobreturno: la autorización tampoco tiene por qué quedar."""
@@ -288,7 +288,7 @@ async def test_al_moverlo_a_un_horario_libre_se_limpia(
     assert movido.overbooking_autorizado_por is None
 
 
-def test_el_alta_del_bot_nunca_marca_sobreturno(db, clinica, silvestro, paciente):
+def test_el_alta_del_bot_nunca_marca_sobreturno(agenda_general, db, clinica, silvestro, paciente):
     """Explícito en create_appointment_logic, no por default de la columna."""
     from backend.services.appointment_service import create_appointment_logic
 

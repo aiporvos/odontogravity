@@ -78,7 +78,7 @@ def test_una_hora_de_verdad_si_se_entiende():
 
 # ── Al ofrecer ──────────────────────────────────────────────────────────────
 
-def test_no_ofrece_un_dia_excluido(db, clinica, silvestro, murad):
+def test_no_ofrece_un_dia_excluido(agenda_general, db, clinica, silvestro, murad):
     martes = _proximo(1)
     r = get_available_slots(
         db, martes.date().isoformat(), "San Rafael", "Extracción",
@@ -90,7 +90,7 @@ def test_no_ofrece_un_dia_excluido(db, clinica, silvestro, murad):
     )
 
 
-def test_al_saltear_explica_por_que(db, clinica, silvestro, murad):
+def test_al_saltear_explica_por_que(agenda_general, db, clinica, silvestro, murad):
     r = get_available_slots(
         db, _proximo(1).date().isoformat(), "San Rafael", "Extracción",
         preferencia_horaria="menos martes")
@@ -99,7 +99,7 @@ def test_al_saltear_explica_por_que(db, clinica, silvestro, murad):
 
 # ── Al agendar: la segunda barrera ─────────────────────────────────────────
 
-def test_no_agenda_en_un_dia_excluido(db, clinica, silvestro, paciente):
+def test_no_agenda_en_un_dia_excluido(agenda_general, db, clinica, silvestro, paciente):
     """Aunque el modelo elija la fecha por su cuenta."""
     martes = _proximo(1)
     r = create_appointment_logic(
@@ -114,7 +114,7 @@ def test_no_agenda_en_un_dia_excluido(db, clinica, silvestro, paciente):
     assert db.query(Appointment).count() == 0
 
 
-def test_un_dia_permitido_se_agenda(db, clinica, silvestro, paciente):
+def test_un_dia_permitido_se_agenda(agenda_general, db, clinica, silvestro, paciente):
     # Lunes a la tarde: no está excluido y el consultorio atiende (el miércoles
     # no tiene turno tarde, así que no sirve para este caso).
     r = create_appointment_logic(
@@ -127,7 +127,7 @@ def test_un_dia_permitido_se_agenda(db, clinica, silvestro, paciente):
     assert r.get("status") == "ok", r
 
 
-def test_sin_restriccion_sigue_andando_igual(db, clinica, silvestro, paciente):
+def test_sin_restriccion_sigue_andando_igual(agenda_general, db, clinica, silvestro, paciente):
     r = create_appointment_logic(
         db, paciente.first_name, paciente.last_name, paciente.dni, "",
         "Extracción", "San Rafael", insurance_name="Particular",

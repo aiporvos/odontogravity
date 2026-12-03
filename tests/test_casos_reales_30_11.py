@@ -152,7 +152,7 @@ def test_si_ya_estaba_pasado_no_repite_el_parrafo(db, monkeypatch):
 
     enviados, _ = _router(monkeypatch, db, chat_falso)
     asyncio.run(er.handle_text_message(JID, "¿me contestan?"))
-    assert enviados[-1] == er.TEXTO_YA_PASADO
+    assert not enviados, "El pase sigue abierto: el bot no debe volver a intervenir"
     assert len(pendientes(db)) == 1
 
 

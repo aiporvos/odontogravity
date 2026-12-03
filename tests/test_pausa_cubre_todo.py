@@ -58,15 +58,15 @@ def test_la_pausa_es_por_conversacion(db):
     assert bot_silenciado("5492604000999@s.whatsapp.net") is False
 
 
-def test_ante_un_error_responde_igual(db, monkeypatch):
-    """Peor que responder de más es dejar al paciente sin ninguna respuesta."""
+def test_ante_un_error_no_interrumpe_atencion_humana(db, monkeypatch):
+    """Si no se puede comprobar el control, no responder encima de la secretaria."""
     from backend.routers import whatsapp_router as er
 
     def explota(*a, **k):
         raise RuntimeError("base caída")
 
     monkeypatch.setattr(er, "get_or_create_session", explota)
-    assert bot_silenciado(JID) is False
+    assert bot_silenciado(JID) is True
 
 
 # ── Los avisos automáticos también son respuestas del bot ───────────────────

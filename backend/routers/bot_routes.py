@@ -691,6 +691,39 @@ def bot_reschedule_appointment(data: BotRescheduleRequest, db: Session = Depends
 
 
 # ── Consultar Turnos ───────────────────────────────────
+def _motivo_revision_turno(db: Session, turno: Appointment) -> str | None:
+    if not turno.professional:
+        return "El turno no tiene un profesional válido."
+    return motivo_no_agendable(
+        db, turno.start_time, turno.duration_minutes or 30, turno.location,
+        turno.insurance_name, [turno.professional], exclude_id=turno.id,
+    )
+
+
+class BotConfirmRequest(BaseModel):
+    appointment_id: UUID
+    requester_phone: str
+    expected_start_time: datetime
+    expected_professional: str
+
+
+@router.post("/confirm", dependencies=[Depends(verify_bot_key)])
+def bot_confirm_appointment(data: BotConfirmRequest, db: Session = Depends(get_db)):
+    pacientes = pacientes_del_numero(db, data.requester_phone)
+    turno = _turnos_cancelables(db, [p.id for p in pacientes]).filter(
+        Appointment.id == data.appointment_id).with_for_update().first()
+    if not turno:
+        raise HTTPException(404, "Turno no encontrado")
+    if (turno.start_time != data.expected_start_time or not turno.professional
+            or turno.professional.full_name != data.expected_professional):
+        raise HTTPException(409, "La agenda cambió; la secretaria debe revisar el turno.")
+    if motivo := _motivo_revision_turno(db, turno):
+        raise HTTPException(409, motivo)
+    turno.status = AppointmentStatus.confirmed
+    db.commit()
+    return {"status": "ok"}
+
+
 @router.post("/my-appointments", dependencies=[Depends(verify_bot_key)])
 def bot_query_appointments(data: BotQueryRequest, db: Session = Depends(get_db)):
     """Turnos de quien escribe. Nunca pregunta "¿para quién?".
@@ -726,6 +759,7 @@ def bot_query_appointments(data: BotQueryRequest, db: Session = Depends(get_db))
                 "professional": a.professional.full_name if a.professional else "?",
                 "paciente": f"{p.first_name} {p.last_name}".strip(),
                 "insurance": a.insurance_name or p.insurance_name or "Particular",
+                "requiere_revision": bool(_motivo_revision_turno(db, a)),
             })
     turnos.sort(key=lambda t: t["date"])
 
@@ -1004,6 +1038,8 @@ def bot_turno_del_dia(data: BotTurnoDelDiaRequest, db: Session = Depends(get_db)
     if len({a.id for a in coinciden}) > 1:
         return {"estado": "varios"}
     a = coinciden[0]
+    if _motivo_revision_turno(db, a):
+        return {"estado": "requiere_revision"}
     p = a.patient
     tel = normalize_to_e164(data.requester_phone or "")
     d_req = "".join(filter(str.isdigit, tel))[-10:]

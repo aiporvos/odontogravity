@@ -621,6 +621,9 @@ def consultar_mis_turnos(dni: str = "") -> str:
         data = r.json()
         if not data["appointments"]:
             return f"ℹ️ No hay turnos vinculados a {data['patient']}." + _NO_APARECE
+        if any(a.get("requiere_revision") for a in data["appointments"]):
+            return ("⚠️ El turno cargado requiere revisión del profesional y el horario. "
+                    "No lo confirmes ni ofrezcas ese horario; pasá la consulta a la secretaria.")
         lines = [f"📋 Turnos de {data['patient']}:"]
         for a in data["appointments"]:
             lines.append(

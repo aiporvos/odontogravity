@@ -76,6 +76,9 @@ const DerivacionesPage = {
 
     estadoBot(d) {
         if (d.estado === 'resuelta') return '';
+        if (d.bot_en_atencion_humana) {
+            return `<div style="font-size:.75rem;color:var(--slate-500);margin-top:.2rem;">🔕 Asistente callado hasta que toques Listo</div>`;
+        }
         if (d.bot_pausado_hasta) {
             const hasta = new Date(d.bot_pausado_hasta + 'Z');
             return `<div style="font-size:.75rem;color:var(--slate-500);margin-top:.2rem;">🔕 Asistente callado hasta ${hasta.toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit', hour12: false})}</div>`;
@@ -121,7 +124,7 @@ const DerivacionesPage = {
                      html: d => d.estado === 'resuelta' ? '' : `
                         <div style="display:flex;flex-direction:column;gap:.3rem;">
                             ${d.telefono ? `<button class="btn btn-sm btn-primary" onclick="DerivacionesPage.abrirChat('${d.id}', '${UI.escape(d.telefono)}')">Abrir chat</button>` : ''}
-                            ${d.bot_pausado_hasta ? '' : `<button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.tomar('${d.id}')">Callar asistente</button>`}
+                            ${(d.bot_en_atencion_humana || d.bot_pausado_hasta) ? '' : `<button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.tomar('${d.id}')">Callar asistente</button>`}
                             <button class="btn btn-sm btn-secondary" onclick="DerivacionesPage.resolver('${d.id}')">Listo ✓</button>
                         </div>`},
                 ],

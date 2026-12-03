@@ -34,7 +34,7 @@ def test_duracion_sale_del_motivo(motivo, esperado):
     assert duracion_para_motivo(motivo) == esperado
 
 
-def test_la_duracion_la_decide_el_servidor_no_el_bot(db, clinica, silvestro, paciente):
+def test_la_duracion_la_decide_el_servidor_no_el_bot(agenda_general, db, clinica, silvestro, paciente):
     """Aunque el modelo mande 15 minutos, una endodoncia ocupa 60."""
     cuando = proximo_dia_habil()
     r = create_appointment_logic(
@@ -50,7 +50,7 @@ def test_la_duracion_la_decide_el_servidor_no_el_bot(db, clinica, silvestro, pac
 
 # ── Doble reserva ────────────────────────────────────────────────────────────
 
-def test_no_se_puede_agendar_sobre_un_turno_existente(db, clinica, silvestro,
+def test_no_se_puede_agendar_sobre_un_turno_existente(agenda_general, db, clinica, silvestro,
                                                       paciente, otro_paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, duracion=30)
@@ -62,7 +62,7 @@ def test_no_se_puede_agendar_sobre_un_turno_existente(db, clinica, silvestro,
     assert "error" in r, f"Se agendo encima de otro turno: {r}"
 
 
-def test_tampoco_si_solo_se_superpone_parcialmente(db, clinica, silvestro,
+def test_tampoco_si_solo_se_superpone_parcialmente(agenda_general, db, clinica, silvestro,
                                                    paciente, otro_paciente):
     """Una endodoncia de 60' a las 10:00 bloquea las 10:30."""
     cuando = proximo_dia_habil()
@@ -76,7 +76,7 @@ def test_tampoco_si_solo_se_superpone_parcialmente(db, clinica, silvestro,
     assert "error" in r, f"Se agendo pisando una endodoncia en curso: {r}"
 
 
-def test_un_turno_cancelado_libera_el_horario(db, clinica, silvestro,
+def test_un_turno_cancelado_libera_el_horario(agenda_general, db, clinica, silvestro,
                                               paciente, otro_paciente):
     cuando = proximo_dia_habil()
     turno(db, paciente, silvestro, cuando, status=AppointmentStatus.cancelled)
@@ -88,7 +88,7 @@ def test_un_turno_cancelado_libera_el_horario(db, clinica, silvestro,
     assert r.get("status") == "ok", f"Un turno cancelado no deberia ocupar el horario: {r}"
 
 
-def test_el_indice_de_la_base_impide_el_duplicado(db, clinica, silvestro,
+def test_el_indice_de_la_base_impide_el_duplicado(agenda_general, db, clinica, silvestro,
                                                   paciente, otro_paciente):
     """Ultima barrera: aunque la validacion no corriera, la base rechaza."""
     from sqlalchemy.exc import IntegrityError
@@ -108,7 +108,7 @@ def test_el_indice_de_la_base_impide_el_duplicado(db, clinica, silvestro,
     db.rollback()
 
 
-def test_sillones_configurables(db, clinica, silvestro, murad, paciente, otro_paciente):
+def test_sillones_configurables(agenda_general, db, clinica, silvestro, murad, paciente, otro_paciente):
     """Con 2 sillones, dos profesionales distintos pueden atender a la misma hora."""
     from backend.models.config import AppConfig
     db.add(AppConfig(key="CHAIRS_PER_LOCATION", value="2"))
@@ -126,7 +126,7 @@ def test_sillones_configurables(db, clinica, silvestro, murad, paciente, otro_pa
 
 # ── Feriados ─────────────────────────────────────────────────────────────────
 
-def test_no_se_agenda_en_feriado(db, clinica, silvestro, paciente):
+def test_no_se_agenda_en_feriado(agenda_general, db, clinica, silvestro, paciente):
     cuando = proximo_dia_habil()
     db.add(ClinicHoliday(date=cuando.date(), description="Feriado de prueba"))
     db.commit()
@@ -140,7 +140,7 @@ def test_no_se_agenda_en_feriado(db, clinica, silvestro, paciente):
 
 # ── Horario de atencion ──────────────────────────────────────────────────────
 
-def test_no_se_agenda_fuera_del_horario(db, clinica, silvestro, paciente):
+def test_no_se_agenda_fuera_del_horario(agenda_general, db, clinica, silvestro, paciente):
     """Las 23:00 no existen para el consultorio, aunque el modelo las proponga."""
     cuando = proximo_dia_habil().replace(hour=23, minute=0)
     r = create_appointment_logic(
@@ -150,7 +150,7 @@ def test_no_se_agenda_fuera_del_horario(db, clinica, silvestro, paciente):
     assert "error" in r, f"Agendo a las 23:00: {r}"
 
 
-def test_no_se_agenda_el_miercoles_a_la_tarde(db, clinica, silvestro, paciente):
+def test_no_se_agenda_el_miercoles_a_la_tarde(agenda_general, db, clinica, silvestro, paciente):
     """El miércoles a la tarde el consultorio está cerrado."""
     miercoles = proximo_dia_habil(weekday=2).replace(hour=18, minute=0)
     r = create_appointment_logic(
@@ -160,7 +160,7 @@ def test_no_se_agenda_el_miercoles_a_la_tarde(db, clinica, silvestro, paciente):
     assert "error" in r, f"Agendo un miercoles a la tarde: {r}"
 
 
-def test_no_se_agenda_en_el_pasado(db, clinica, silvestro, paciente):
+def test_no_se_agenda_en_el_pasado(agenda_general, db, clinica, silvestro, paciente):
     from backend.services.appointment_service import get_clinic_now
     ayer = get_clinic_now() - timedelta(days=1)
     r = create_appointment_logic(
@@ -185,7 +185,7 @@ def test_viernes_solo_pami():
     assert motivo_regla_obra_social("OSDE", viernes) is not None
 
 
-def test_no_se_agenda_pami_un_martes(db, clinica, silvestro, paciente):
+def test_no_se_agenda_pami_un_martes(agenda_general, db, clinica, silvestro, paciente):
     martes = proximo_dia_habil(weekday=1)
     r = create_appointment_logic(
         db, "Claudio", "Luna", paciente.dni, "", "Extracción", "San Rafael",
@@ -194,7 +194,7 @@ def test_no_se_agenda_pami_un_martes(db, clinica, silvestro, paciente):
     assert "error" in r, f"Agendo PAMI un martes: {r}"
 
 
-def test_el_motivo_de_pami_no_se_le_explica_al_paciente(db, clinica, silvestro, paciente):
+def test_el_motivo_de_pami_no_se_le_explica_al_paciente(agenda_general, db, clinica, silvestro, paciente):
     """La regla es interna: el mensaje no puede nombrar PAMI ni decir por que."""
     martes = proximo_dia_habil(weekday=1)
     r = create_appointment_logic(
@@ -207,7 +207,7 @@ def test_el_motivo_de_pami_no_se_le_explica_al_paciente(db, clinica, silvestro, 
 
 # ── Obra social ──────────────────────────────────────────────────────────────
 
-def test_obra_social_no_cubierta_se_agenda_como_particular(db, clinica, silvestro, paciente):
+def test_obra_social_no_cubierta_se_agenda_como_particular(agenda_general, db, clinica, silvestro, paciente):
     """Garantia por codigo: el modelo no puede inventar una cobertura."""
     cuando = proximo_dia_habil()
     r = create_appointment_logic(
@@ -223,7 +223,7 @@ def test_obra_social_no_cubierta_se_agenda_como_particular(db, clinica, silvestr
 
 # ── Un intento fallido no debe ensuciar la base ──────────────────────────────
 
-def test_un_alta_rechazada_no_crea_la_ficha_del_paciente(db, clinica, silvestro):
+def test_un_alta_rechazada_no_crea_la_ficha_del_paciente(agenda_general, db, clinica, silvestro):
     """Antes se creaba el paciente antes de validar la fecha."""
     from backend.models.patient import Patient
     cuando = proximo_dia_habil().replace(hour=23, minute=0)  # fuera de horario
@@ -239,7 +239,7 @@ def test_un_alta_rechazada_no_crea_la_ficha_del_paciente(db, clinica, silvestro)
 
 # ── slot_conflict directo ────────────────────────────────────────────────────
 
-def test_slot_conflict_ignora_el_propio_turno_al_reprogramar(db, clinica,
+def test_slot_conflict_ignora_el_propio_turno_al_reprogramar(agenda_general, db, clinica,
                                                              silvestro, paciente):
     cuando = proximo_dia_habil()
     a = turno(db, paciente, silvestro, cuando)
@@ -248,7 +248,7 @@ def test_slot_conflict_ignora_el_propio_turno_al_reprogramar(db, clinica,
     assert slot_conflict(del_dia, cuando, 30, 1, [silvestro.id], exclude_id=a.id) is None
 
 
-def test_reprogramar_sin_dni_usa_el_telefono(db, clinica, silvestro, paciente):
+def test_reprogramar_sin_dni_usa_el_telefono(agenda_general, db, clinica, silvestro, paciente):
     """Simulación 22/10: el DNI era obligatorio al reprogramar y el bot no lo pide,
     así que ningún paciente podía mover su turno por WhatsApp (422 siempre)."""
     from datetime import timedelta
@@ -265,7 +265,7 @@ def test_reprogramar_sin_dni_usa_el_telefono(db, clinica, silvestro, paciente):
     assert t.start_time == nuevo
 
 
-def test_reprogramar_sin_dni_no_mueve_turnos_ajenos(db, clinica, silvestro, paciente, otro_paciente):
+def test_reprogramar_sin_dni_no_mueve_turnos_ajenos(agenda_general, db, clinica, silvestro, paciente, otro_paciente):
     from datetime import timedelta
     from fastapi import HTTPException
     from backend.routers.bot_routes import bot_reschedule_appointment

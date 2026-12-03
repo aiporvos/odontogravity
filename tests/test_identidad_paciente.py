@@ -23,7 +23,7 @@ def _agendar(db, nombre, apellido, dni, telefono, motivo="Extracción"):
     )
 
 
-def test_mismo_telefono_y_nombre_reutiliza_la_ficha(db, clinica, silvestro, paciente):
+def test_mismo_telefono_y_nombre_reutiliza_la_ficha(agenda_general, db, clinica, silvestro, paciente):
     """Claudio Luna con el DNI mal tipeado no debe crear una segunda ficha."""
     antes = db.query(Patient).count()
 
@@ -32,7 +32,7 @@ def test_mismo_telefono_y_nombre_reutiliza_la_ficha(db, clinica, silvestro, paci
     assert db.query(Patient).count() == antes, "Se creo una ficha duplicada"
 
 
-def test_el_turno_queda_colgado_de_la_ficha_original(db, clinica, silvestro, paciente):
+def test_el_turno_queda_colgado_de_la_ficha_original(agenda_general, db, clinica, silvestro, paciente):
     from backend.models.appointment import Appointment
 
     r = _agendar(db, "claudio", "LUNA", "99999999", paciente.phone)
@@ -41,7 +41,7 @@ def test_el_turno_queda_colgado_de_la_ficha_original(db, clinica, silvestro, pac
     assert a.patient_id == paciente.id, "El historial quedo partido en otra ficha"
 
 
-def test_el_orden_del_nombre_no_importa(db, clinica, silvestro, paciente):
+def test_el_orden_del_nombre_no_importa(agenda_general, db, clinica, silvestro, paciente):
     """"Luna Claudio" y "Claudio Luna" son la misma persona."""
     antes = db.query(Patient).count()
     r = _agendar(db, "Luna", "Claudio", "11112222", paciente.phone)
@@ -49,7 +49,7 @@ def test_el_orden_del_nombre_no_importa(db, clinica, silvestro, paciente):
     assert db.query(Patient).count() == antes
 
 
-def test_la_familia_sigue_siendo_gente_distinta(db, clinica, silvestro, paciente):
+def test_la_familia_sigue_siendo_gente_distinta(agenda_general, db, clinica, silvestro, paciente):
     """Mismo telefono pero otro nombre: es la madre, no un duplicado."""
     antes = db.query(Patient).count()
 
@@ -58,7 +58,7 @@ def test_la_familia_sigue_siendo_gente_distinta(db, clinica, silvestro, paciente
     assert db.query(Patient).count() == antes + 1, "Se fusiono a dos personas distintas"
 
 
-def test_mismo_nombre_pero_otro_telefono_es_otra_persona(db, clinica, silvestro, paciente):
+def test_mismo_nombre_pero_otro_telefono_es_otra_persona(agenda_general, db, clinica, silvestro, paciente):
     """Dos homonimos que no comparten numero no se pueden unificar."""
     antes = db.query(Patient).count()
     r = _agendar(db, "Claudio", "Luna", "30303030", "+5492604999888")
@@ -66,7 +66,7 @@ def test_mismo_nombre_pero_otro_telefono_es_otra_persona(db, clinica, silvestro,
     assert db.query(Patient).count() == antes + 1
 
 
-def test_el_dni_correcto_sigue_mandando(db, clinica, silvestro, paciente):
+def test_el_dni_correcto_sigue_mandando(agenda_general, db, clinica, silvestro, paciente):
     """Si el DNI coincide con una ficha, se usa esa sin mirar nada mas."""
     from backend.models.appointment import Appointment
 

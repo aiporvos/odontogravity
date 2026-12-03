@@ -289,6 +289,7 @@ def listar_derivaciones(incluir_resueltas: bool = False, db: Session = Depends(g
             "created_at": d.created_at.isoformat() if d.created_at else None,
             "resuelta_por": d.resuelta_por,
             "nota_de_cierre": d.nota_de_cierre,
+            "bot_en_atencion_humana": d.estado == EstadoDerivacion.pendiente,
             "bot_pausado_hasta": pausado.isoformat() if pausado else None,
             "respondida_en_whatsapp": respondida,
         })
@@ -308,8 +309,7 @@ def _sesion_de_derivacion(db: Session, derivacion_id: UUID):
 @router.post("/derivaciones/{derivacion_id}/tomar")
 def tomar_derivacion(derivacion_id: UUID, datos: dict = Body(default={}),
                      db: Session = Depends(get_db)):
-    """La secretaria toma el chat: el bot se calla ahí hasta que lo devuelva
-    (o vence solo, igual que cuando ella escribe desde WhatsApp)."""
+    """La secretaria toma el chat: el bot se calla hasta que toque Listo."""
     from datetime import timedelta
     from backend.services.config import get_config
     d, sesion = _sesion_de_derivacion(db, derivacion_id)
@@ -338,6 +338,9 @@ def resolver_derivacion(derivacion_id: UUID, datos: dict = Body(default={}),
     if not d:
         raise HTTPException(404, "Derivación no encontrada")
     if sesion and datos.get("devolver_al_bot", True):
+        from backend.routers.whatsapp_router import save_message, MARCA_DEVUELTO_AL_BOT
+        from backend.models.chat_session import MessageRole
+        save_message(db, sesion.id, MessageRole.system, MARCA_DEVUELTO_AL_BOT)
         sesion.paused_until = None
         sesion.context_data = None
         db.commit()
