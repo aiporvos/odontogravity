@@ -1354,7 +1354,7 @@ tbody tr:hover { background: var(--bg-inset); }
 .agenda-calendar-surface .agenda-filters input,
 .agenda-calendar-surface .agenda-filters select,
 .agenda-calendar-surface .nav-arrows .btn { background: #fff; color: #3c4043; border-color: #dadce0; }
-.wk-calendar { border: 1px solid #dadce0; border-radius: 8px; overflow: auto; max-height: 72vh; min-height: 440px; background: #fff; color: #202124; }
+.wk-calendar { border: 1px solid #dadce0; border-radius: 8px; min-width: 1087px; background: #fff; color: #202124; }
 .wk-header, .wk-body { display: grid; grid-template-columns: 72px repeat(7, minmax(145px, 1fr)); min-width: 1087px; }
 .wk-header { position: sticky; top: 0; z-index: 20; background: #fff; border-bottom: 1px solid #dadce0; }
 .wk-header-cell { text-align: center; padding: 12px 4px; color: #5f6368; font-weight: 500; }
