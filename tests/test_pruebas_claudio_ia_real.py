@@ -224,3 +224,73 @@ def test_13_varios_dias_no_pierde_las_franjas(clinica_completa, paciente):
     assert "lunes" in preferencias and "martes" in preferencias and "18" in preferencias
     assert not any(":" in o for o in c.opciones), "Ninguna franja pedida coincide con ese profesional"
     assert not _turnos(clinica_completa)
+
+
+def test_14_de_particular_a_mutual_sin_repreguntar(clinica_completa, paciente):
+    c = Real()
+    c.dice("Hola, quiero sacarme una muela")
+    c.dice("Para mí")
+    t = c.dice("Cambió")
+    assert "Elegí tu obra social" in t and "obra social o particular" not in t, t
+    assert "PAMI" in c.opciones
+    c.dice("PAMI")
+    t = c.toca(lambda o: ":" in o); _ver(c)
+    assert t.startswith("¡Listo")
+    (turno,) = _turnos(clinica_completa)
+    assert turno.insurance_name == "PAMI"
+
+
+def test_15_consulta_elegida_tocando(clinica_completa, paciente):
+    c = Real()
+    c.dice("Hola, quiero un turno")
+    c.dice("Para mí")
+    t = c.dice("Sí")
+    assert "Elegir consulta" in t and c.opciones[-1] == "Otra consulta"
+    t = c.toca(lambda o: o == "Extracción")
+    assert "Silvestro" in t
+    t = c.toca(lambda o: ":" in o); _ver(c)
+    assert t.startswith("¡Listo")
+    (turno,) = _turnos(clinica_completa)
+    assert turno.reason == "Extracción"
+
+
+def test_16_otra_consulta_permite_explicar(clinica_completa, paciente):
+    c = Real()
+    c.dice("Hola, quiero un turno")
+    c.dice("Para mí")
+    c.dice("Sí")
+    t = c.toca(lambda o: o == "Otra consulta")
+    assert "Contame qué necesitás" in t and not c.opciones
+    c.dice("me tienen que sacar una muela")
+    t = c.toca(lambda o: ":" in o); _ver(c)
+    assert t.startswith("¡Listo")
+    (turno,) = _turnos(clinica_completa)
+    assert turno.reason == "Extracción"
+
+
+def test_17_conducto_sin_cupo_otro_dia_tarde_y_humano(clinica_completa, paciente):
+    from datetime import timedelta
+    from backend.models.schedule import ClinicHoliday
+    from backend.services.appointment_service import get_clinic_now
+    paciente.insurance_name = "PAMI"
+    desde = get_clinic_now().date()
+    # Agenda sin cupo real: prueba que el bot no invente y ofrezca alternativas.
+    for i in range(60):
+        clinica_completa.add(ClinicHoliday(date=desde + timedelta(days=i), description="Prueba"))
+    clinica_completa.commit()
+    from backend.services.appointment_service import TEXTO_SIN_CONSULTA_PREVIA
+    c = Real()
+    c.estado = {"turno": {"activo": True, "identificado": True, "para_quien": "listo",
+        "nombre": paciente.first_name, "apellido": paciente.last_name,
+        "obra_social": "PAMI", "esperando": "conducto"}}
+    c.history = [{"role": "user", "content": "quiero un turno para conducto, ya hice la consulta"},
+                 {"role": "assistant", "content": TEXTO_SIN_CONSULTA_PREVIA}]
+    c.dice("sí, dame para esa consulta")
+    assert "Otro día" in c.opciones and "Hablar con alguien" not in c.opciones
+    t = c.dice("Otro día")
+    assert "¿Qué día te sirve?" in t
+    t = c.dice("tarde")
+    assert "¿Qué día" not in t and "Hablar con alguien" in c.opciones
+    t = c.dice("Hablar con alguien"); _ver(c)
+    assert "le paso tu consulta a la secretaria" in t and "¿" not in t
+    assert not c.opciones and not _turnos(clinica_completa)

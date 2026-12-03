@@ -356,9 +356,9 @@ def test_obra_social_de_la_ficha_cambio(consultorio, paciente, monkeypatch):
     c = Charla(monkeypatch, TEL_CLAUDIO)
     c.dice("quiero sacarme una muela", intencion="sacar_turno", motivo="Extracción")
     c.dice("Para mí")
-    t = c.dice("Cambió")
-    assert "obra social o particular" in t
-    c.dice("Tengo obra social")
+    t = c.dice("Cambió", cobertura="particular", obra_social="OSDE")
+    assert "Elegí tu obra social" in t and "obra social o particular" not in t
+    assert "PAMI" in c.opciones
     t = c.dice("PAMI")
     assert "horario" in t.lower()
     c.dice(c.opciones[0])
@@ -410,3 +410,110 @@ def test_el_nombre_se_pide_cada_vez_distinto(consultorio, monkeypatch):
     assert not any(t.startswith("Perdón") for t in (t2, t3))
     t = c.dice("Ana Prueba", nombre="Ana", apellido="Prueba")
     assert "horario" in t.lower()
+
+
+def test_cambio_de_mutual_no_asume_otra_mutual(consultorio, paciente, monkeypatch):
+    paciente.insurance_name = "OSDE"
+    consultorio.commit()
+    c = Charla(monkeypatch, TEL_CLAUDIO)
+    c.dice("quiero sacarme una muela", intencion="sacar_turno", motivo="Extracción")
+    c.dice("Para mí")
+    t = c.dice("Cambió")
+    assert "obra social o particular" in t
+    t = c.dice("Particular")
+    assert "horario" in t.lower()
+    assert c.estado[flujo_turno.CLAVE]["obra_social"] == "Particular"
+
+
+def test_motivos_tocables_y_otra_consulta_al_final(consultorio, monkeypatch):
+    c = Charla(monkeypatch, TEL_NUEVO)
+    c.dice("quiero un turno", intencion="sacar_turno")
+    t = c.dice("Particular")
+    assert "Elegir consulta" in t
+    assert "Extracción" in c.opciones
+    assert c.opciones[-1] == flujo_turno.BOTON_OTRA_CONSULTA
+    # Tocar el tipo es una elección exacta aunque el modelo no aporte datos.
+    t = c.dice("Extracción")
+    assert "nombre y apellido" in t
+    t = c.dice("Persona Prueba", nombre="Persona", apellido="Prueba")
+    assert "Silvestro" in t and "horarios" in t.lower()
+
+
+def test_otra_consulta_deja_explicar_con_palabras(consultorio, monkeypatch):
+    c = Charla(monkeypatch, TEL_NUEVO)
+    c.dice("quiero un turno", intencion="sacar_turno")
+    c.dice("Particular")
+    t = c.dice("Otra consulta")
+    assert "Contame qué necesitás" in t and not c.opciones
+    t = c.dice("se me rompió un arreglo", motivo="Arreglos")
+    assert "nombre y apellido" in t
+
+
+def test_lista_de_motivos_no_pierde_opciones_largas_ni_paginas(monkeypatch):
+    from bot.tools.appointment_tools import tomar_opciones_ofrecidas
+    nombres = [f"Consulta especial muy larga número {i:02}" for i in range(12)]
+    monkeypatch.setattr(flujo_turno, "_tipos_de_consulta", lambda: [{"nombre": n} for n in nombres])
+    t = {}
+    flujo_turno._preguntar_motivo(t)
+    opciones = tomar_opciones_ofrecidas()["opciones"]
+    assert len(opciones) == 10 and opciones[-1] == "Otra consulta"
+    assert "Más consultas" in opciones
+    primera = set(t["motivos_ofrecidos"].values())
+    assert len(primera) == 8 and all(len(o) <= 20 for o in opciones)
+    flujo_turno._preguntar_motivo(t, siguiente=True)
+    segunda = set(t["motivos_ofrecidos"].values())
+    opciones = tomar_opciones_ofrecidas()["opciones"]
+    assert primera | segunda == set(nombres)
+    assert opciones[-1] == "Otra consulta"
+
+
+def test_otra_consulta_desconocida_no_repite_el_menu(consultorio, monkeypatch):
+    c = Charla(monkeypatch, TEL_NUEVO)
+    c.dice("quiero un turno", intencion="sacar_turno")
+    c.dice("Particular")
+    c.dice("Otra consulta")
+    t = c.dice("es una consulta que no aparece en la lista")
+    assert "secretaria" in t and "Elegir consulta" not in t
+    assert not c.opciones
+
+
+def test_otro_dia_y_tarde_busca_en_vez_de_pedir_fecha_de_nuevo(consultorio, paciente, monkeypatch):
+    c = Charla(monkeypatch, TEL_CLAUDIO)
+    c.estado = {"turno": {"activo": True, "identificado": True, "para_quien": "listo",
+                         "nombre": "Persona", "apellido": "Prueba", "motivo": "Extracción",
+                         "obra_social": "Particular", "esperando": "sin_cupo", "sin_cupo": 1}}
+    t = c.dice("Otro día")
+    assert "¿Qué día te sirve?" in t and "no encontré" not in t
+    t = c.dice("tarde", dia="mañana")
+    assert "horarios" in t.lower() and "¿Qué día" not in t, t
+    slots = c.estado[flujo_turno.CLAVE]["oferta"]["slots"]
+    assert slots and all(int(h[:2]) >= 12 for h in slots)
+
+
+def test_hablar_con_alguien_corta_incluso_si_estaba_pidiendo_fecha(consultorio, monkeypatch):
+    c = Charla(monkeypatch, TEL_NUEVO)
+    c.estado = {"turno": {"activo": True, "esperando": "dia", "pide_dia": True}}
+    t = c.dice("Hablar con alguien", dia="mañana")
+    assert "le paso tu consulta a la secretaria" in t and "¿Qué día" not in t
+    assert flujo_turno.CLAVE not in c.estado and not c.opciones
+
+
+def test_otro_horario_ofrece_botones_y_rebusca(consultorio, paciente, monkeypatch):
+    c = Charla(monkeypatch, TEL_CLAUDIO)
+    c.estado = {"turno": {"activo": True, "identificado": True, "para_quien": "listo",
+                         "nombre": "Persona", "apellido": "Prueba", "motivo": "Extracción",
+                         "obra_social": "Particular", "esperando": "sin_cupo", "sin_cupo": 1}}
+    t = c.dice("Otro horario")
+    assert c.opciones == list(flujo_turno.FRANJAS)
+    t = c.dice("Por la tarde", dia="mañana")
+    assert "horarios" in t.lower()
+    assert all(int(h[:2]) >= 12 for h in c.estado[flujo_turno.CLAVE]["oferta"]["slots"])
+
+
+def test_cambiar_franja_conserva_los_dias_elegidos():
+    from backend.services.appointment_service import preferencia_del_dia, interpretar_preferencia
+    t = {"esperando": "franja", "preferencia_horaria": "lunes tarde o jueves después de las 18"}
+    flujo_turno._incorporar(t, {"preferencia_horaria": "mañana"}, "Por la mañana", None)
+    ok, franja = preferencia_del_dia(t["preferencia_horaria"], 0)
+    assert ok and interpretar_preferencia(franja) == (0, 750)
+    assert not preferencia_del_dia(t["preferencia_horaria"], 2)[0]

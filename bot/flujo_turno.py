@@ -70,6 +70,10 @@ BOTON_CAMBIAR = "Quiero cambiarlo"
 BOTON_CANCELAR_SI = "Sí, cancelarlo"
 BOTON_NO = "No"
 BOTON_MAS = "Más horarios"
+BOTON_OTRA_CONSULTA = "Otra consulta"
+BOTON_MAS_CONSULTAS = "Más consultas"
+BOTON_OTRA_FRANJA = "Otro horario"
+FRANJAS = {"Por la mañana": "mañana", "Por la tarde": "tarde", "Cualquier horario": ""}
 
 # Gente mayor no se da cuenta de que la lista se toca (pedido de Claudio 25/11).
 _COMO_ELEGIR = ""   # la explicación la arma _como_elegir(t) con los horarios reales
@@ -315,6 +319,37 @@ def _tipos_de_consulta() -> list[dict]:
         db.close()
 
 
+def _preguntar_motivo(t: dict, siguiente: bool = False):
+    """Tipos activos del panel, con opciones cortas y sin perder las demás páginas."""
+    tipos = sorted({x["nombre"] for x in _tipos_de_consulta()}, key=_norm)
+    pagina = t.get("pagina_motivos", 0) + (1 if siguiente else 0)
+    cantidad = 9 if len(tipos) <= 9 else 8
+    if pagina * cantidad >= len(tipos):
+        pagina = 0
+    t["pagina_motivos"] = pagina
+    nombres = tipos[pagina * cantidad:(pagina + 1) * cantidad]
+    mapa = {}
+    for nombre in nombres:
+        etiqueta = nombre[:20]
+        n = 2
+        while etiqueta in mapa or etiqueta in (BOTON_OTRA_CONSULTA, BOTON_MAS_CONSULTAS):
+            etiqueta = nombre[:17] + f" {n}"
+            n += 1
+        mapa[etiqueta] = nombre
+    t["motivos_ofrecidos"] = mapa
+    opciones = list(mapa)
+    if (pagina + 1) * cantidad < len(tipos):
+        opciones.append(BOTON_MAS_CONSULTAS)
+    opciones.append(BOTON_OTRA_CONSULTA)
+    t["esperando"] = "motivo"
+    set_opciones_ofrecidas(opciones, siempre=True, tipo="lista", titulo="Consultas",
+        boton="Elegir consulta", descripciones=[mapa.get(o, "") for o in opciones])
+    if not tipos:
+        return "¿Para qué sería el turno? Contame qué necesitás.", None
+    return ("¿Para qué sería el turno? Tocá *Elegir consulta* 👇 "
+            "Si no está lo que necesitás, elegí *Otra consulta*."), None
+
+
 # ── La IA: solo extrae lo que dice ESTE mensaje ─────────────────────────────
 
 _ESQUEMA = {
@@ -533,8 +568,58 @@ def responder(mensaje: str, history: list[dict], estado: dict, telefono: str,
         from backend.services.appointment_service import MOTIVO_CONSULTA_CONDUCTO
         motivo_boton = MOTIVO_CONSULTA_CONDUCTO
 
-    datos = extraer(mensaje, ultima if (t or p) else "")
+    # Estas decisiones de interfaz no se reinterpretan con la IA.
+    if any(_es(mensaje, b) for b in _BOTONES_LLAMAR):
+        t["terminado"] = True
+        set_opciones_ofrecidas(None)
+        return _terminar(t, _texto_llamar(), estado, history, ultima, "")
+    if t.get("esperando") == "sin_cupo" and _es(mensaje, BOTON_OTRO_DIA):
+        t["esperando"], t["pide_dia"] = "dia", True
+        t.pop("dia", None)
+        t.pop("dia_sin_cupo", None)
+        set_opciones_ofrecidas(None)
+        return _terminar(t, "¿Qué día te sirve? Decime una fecha. También podés decirme mañana o tarde.",
+                        estado, history, ultima, "")
+    if t.get("esperando") == "sin_cupo" and _es(mensaje, BOTON_OTRA_FRANJA):
+        t["esperando"] = "franja"
+        if t.get("dia_sin_cupo"):
+            t["dia"] = t["dia_sin_cupo"]
+        set_opciones_ofrecidas(list(FRANJAS), siempre=True, tipo="botones")
+        return _terminar(t, "¿Qué horario te sirve? Elegí una opción abajo 👇",
+                        estado, history, ultima, "")
+    elegido = next((nombre for etiqueta, nombre in (t.get("motivos_ofrecidos") or {}).items()
+                    if _es(mensaje, etiqueta)), None) if t.get("esperando") == "motivo" else None
+    if t.get("esperando") == "motivo" and _es(mensaje, BOTON_MAS_CONSULTAS):
+        texto, _ = _preguntar_motivo(t, siguiente=True)
+        t["reiniciado"] = True
+        return _terminar(t, texto, estado, history, ultima, "")
+    if t.get("esperando") == "motivo" and _es(mensaje, BOTON_OTRA_CONSULTA):
+        t["esperando"] = "motivo_libre"
+        t.pop("motivos_ofrecidos", None)
+        set_opciones_ofrecidas(None)
+        return _terminar(t, "Contame qué necesitás o qué molestia tenés, así te ayudo 😊",
+                        estado, history, ultima, "")
+    franja_elegida = next((v for k, v in FRANJAS.items() if _es(mensaje, k)), None)
+    if _norm(mensaje) in ("tarde", "a la tarde") and t.get("esperando") in ("dia", "franja"):
+        franja_elegida = "tarde"
+    if _norm(mensaje) == "manana" and t.get("esperando") == "franja":
+        franja_elegida = "mañana"
+    if t.get("esperando") in ("dia", "franja") and franja_elegida is not None:
+        datos = {"intencion": "dar_datos", "preferencia_horaria": franja_elegida,
+                 "quiere_otro_dia": False}
+    elif t.get("esperando") == "confirmar_os" and _es(mensaje, BOTON_CAMBIO):
+        # El botón es una decisión exacta; no inferir otra cobertura con la IA.
+        datos = {"intencion": "dar_datos", "respuesta_si_no": "no", "quiere_otro_dia": False}
+    else:
+        datos = ({"intencion": "dar_datos", "motivo": elegido, "quiere_otro_dia": False}
+                 if elegido else extraer(mensaje, ultima if (t or p) else ""))
     intencion = datos.get("intencion")
+    if t.get("esperando") == "motivo_libre" and not datos.get("motivo") \
+            and intencion in ("dar_datos", "otro", "sacar_turno"):
+        t["terminado"] = True
+        set_opciones_ofrecidas(None)
+        return _terminar(t, _texto_llamar("Para orientarte con esa consulta, "),
+                        estado, history, ultima, "")
     if (t.get("oferta") or {}).get("slots") and _numero_elegido(mensaje, t["oferta"]["slots"]):
         # "3" es la opción 3 de la lista, no el día 3 ni las 03:00.
         datos = {k: None for k in datos} | {"intencion": "dar_datos", "quiere_otro_dia": False}
@@ -1082,7 +1167,10 @@ def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
             t["os_confirmada"] = "cambio"
         if d.get("obra_social"):
             t["os_dicha"] = d["obra_social"]
-        elif d.get("cobertura") == "obra_social":
+        elif d.get("cobertura") == "obra_social" or (
+                t.get("os_confirmada") == "cambio"
+                and _norm((t.get("titular") or {}).get("obra_social", "")) == "particular"):
+            # Si dejó de ser particular, solo falta elegir cuál obra social.
             t["cobertura"] = "obra_social"
     elif esperando == "cobertura" and _es(mensaje, BOTON_TENGO_OS):
         t["cobertura"] = "obra_social"
@@ -1098,6 +1186,23 @@ def _incorporar(t: dict, d: dict, mensaje: str, motivo_boton: str | None):
             t["cobertura"] = "obra_social"
 
     # Día, franja, profesional
+    if esperando in ("dia", "franja") and d.get("preferencia_horaria") is not None:
+        t.pop("pide_dia", None)
+        if esperando == "franja":
+            from backend.services.appointment_service import dias_excluidos, DIAS_POR_NOMBRE
+            previa = t.get("preferencia_horaria") or ""
+            excluidos = dias_excluidos(previa)
+            dias = list(dict.fromkeys(re.findall(
+                r"\b(?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b", _norm(previa))))
+            nueva = d["preferencia_horaria"]
+            if excluidos:
+                d["preferencia_horaria"] = nueva + ", menos " + " y ".join(
+                    dia for dia, n in DIAS_POR_NOMBRE.items() if n in excluidos)
+            elif len(dias) >= 2:
+                d["preferencia_horaria"] = " o ".join(dias) + " " + nueva
+            elif not nueva:
+                t.pop("preferencia_horaria", None)
+            t.pop("oferta", None)
     if d.get("dia"):
         iso = _fecha_iso(d["dia"])
         if iso and iso != t.get("dia") and iso != (t.get("oferta") or {}).get("fecha"):
@@ -1225,9 +1330,7 @@ def _siguiente_paso(t: dict, telefono: str, dichos: list[str]):
             else:
                 return _motivo_rechazado(t, razon)
         else:
-            t["esperando"] = "motivo"
-            return ("¿Para qué sería el turno? Por ejemplo: limpieza, control, "
-                    "extracción, arreglo, conducto, ortodoncia o prótesis."), None
+            return _preguntar_motivo(t)
 
     # 3b. Ortodoncia: primera consulta o ya en tratamiento.
     if _norm(t["motivo"]) == "ortodoncia" and not t.get("orto_vez"):
@@ -1313,10 +1416,7 @@ def _motivo_rechazado(t: dict, razon: str | None):
         set_opciones_ofrecidas([BOTON_CONSULTA_CONDUCTO, BOTON_TRATAMIENTO_CONDUCTO],
                                siempre=True, tipo="botones")
         return PREGUNTA_CONDUCTO_PACIENTE, None
-    t["esperando"] = "motivo"
-    return ("Contame un poco más para qué sería el turno, así te doy el tiempo y el "
-            "profesional que corresponde (limpieza, control, extracción, arreglo, conducto, "
-            "ortodoncia, prótesis…)."), None
+    return _preguntar_motivo(t)
 
 
 def _identificar(t: dict, telefono: str):
@@ -1492,32 +1592,36 @@ def _sin_cupo(t: dict, d: dict):
         if estado_http == 200 and d2.get("available_slots"):
             return d2, "En las próximas cuatro semanas no me quedan turnos. "
 
-    opciones = [BOTON_OTRO_DIA]
+    vez = t.get("sin_cupo", 0)
+    opciones = [BOTON_OTRO_DIA, BOTON_OTRA_FRANJA]
     extra = ""
     os_actual = t.get("obra_social") or "Particular"
     if os_actual != "Particular" and os_actual.strip().upper() != "PAMI":
-        # A un paciente de PAMI no se le ofrece pagar como particular por
-        # iniciativa del bot (Claudio 25/11); si lo pide él, igual se puede.
+        # Solo ofrecer Particular si tiene lugar real, y nunca proponerlo a PAMI.
         estado_http, d3 = _disponibilidad(t, t.get("dia") or "", "Particular")
         if estado_http == 200 and d3.get("available_slots"):
             extra = (f" Como *particular* sí tengo lugar desde el "
                      f"{d3.get('fecha_texto') or d3.get('date')}.")
-        opciones.append(BOTON_PARTICULAR)
-    opciones.append(BOTON_LLAMAR)
+            if not vez:
+                opciones.append(BOTON_PARTICULAR)
+    if vez:
+        opciones.append(BOTON_LLAMAR)
 
-    vez = t.get("sin_cupo", 0)
     t["sin_cupo"] = vez + 1
     t["esperando"] = "sin_cupo"
+    if t.get("dia"):
+        t["dia_sin_cupo"] = t["dia"]
     t.pop("dia", None)
     t.pop("busco_lejos", None)
     set_opciones_ofrecidas(opciones, siempre=True, tipo="botones")
     con = f" con {os_actual}" if os_actual != "Particular" else ""
     franja = " en esa franja" if t.get("preferencia_horaria") else ""
     frases = [
-        f"Para {t['motivo'].lower()}{con} no me quedan turnos libres{franja} en las próximas semanas.{extra} "
-        f"¿Querés que busque otro día, o preferís que te atienda la secretaria por acá?",
-        f"Sigo sin lugar para {t['motivo'].lower()}{con}{franja}.{extra} Podés elegir otro día "
-        f"o una franja distinta, o tocar *{BOTON_LLAMAR}* y se lo paso a la secretaria.",
+        f"Para {t['motivo'].lower()}{con} no encontré turnos libres{franja} en las próximas semanas.{extra} "
+        "Probemos otra fecha u otro horario. Elegí una opción abajo 👇",
+        f"Tampoco encontré lugar para {t['motivo'].lower()}{con}{franja}.{extra} "
+        "Podemos probar otra fecha u otro horario. Si ninguna alternativa te sirve, "
+        f"también podés elegir *{BOTON_LLAMAR}*.",
     ]
     return None, frases[min(vez, len(frases) - 1)]
 

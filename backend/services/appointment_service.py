@@ -663,8 +663,8 @@ PREGUNTA_CONDUCTO = (
 TEXTO_SIN_CONSULTA_PREVIA = (
     "No encuentro registrada una consulta por conducto a tu nombre, y el "
     "tratamiento solo se puede agendar después de esa consulta de 30 minutos. "
-    "Te doy un turno para la consulta, o si la hiciste hace poco, comunicate "
-    "con el consultorio y lo revisan."
+    "Te doy un turno para la consulta de 30 minutos. Si ya la hiciste, avisame "
+    "para revisar ese registro por este mismo chat."
 )
 RAZON_SIN_CONSULTA_PREVIA = (
     "El paciente dice que ya hizo la consulta por conducto, pero NO figura en "

@@ -39,7 +39,7 @@ def test_1_numero_nuevo_obra_social_antes_que_el_motivo(clinica_completa, monkey
     t = c.dice("hola, quiero un turno", intencion="sacar_turno")
     assert "obra social o particular" in t
     t = c.dice("Particular")
-    assert "¿Para qué sería el turno?" in t and "prótesis" in t
+    assert "¿Para qué sería el turno?" in t and "Prótesis" in c.opciones
     t = c.dice("una extracción", motivo="Extracción")
     assert "nombre y apellido" in t
     t = c.dice("Ana Pérez", nombre="Ana", apellido="Pérez")
@@ -102,10 +102,15 @@ def test_6_12_sin_cupo_ofrece_otro_dia_particular_o_llamar(monkeypatch):
     t = {"motivo": "Ortodoncia", "obra_social": "OSEP"}
     texto, _ = flujo_turno._ofrecer_horarios(t)
     opciones = flujo_turno.tomar_opciones_ofrecidas()["opciones"]
-    assert opciones == [flujo_turno.BOTON_OTRO_DIA, flujo_turno.BOTON_PARTICULAR, flujo_turno.BOTON_LLAMAR]
+    assert opciones == [flujo_turno.BOTON_OTRO_DIA, flujo_turno.BOTON_OTRA_FRANJA, flujo_turno.BOTON_PARTICULAR]
+    assert flujo_turno.BOTON_LLAMAR not in opciones and "secretaria" not in texto
     assert "Como *particular* sí tengo lugar" in texto
     otra, _ = flujo_turno._ofrecer_horarios(t)
     assert otra != texto, "Repetir el mismo texto dispara el anti-loop"
+    assert flujo_turno.BOTON_LLAMAR in flujo_turno.tomar_opciones_ofrecidas()["opciones"]
+    from backend.routers.whatsapp_router import es_paso_a_secretaria
+    assert not es_paso_a_secretaria(texto) and not es_paso_a_secretaria(otra), (
+        "Ofrecer un botón humano no debe derivar antes de que lo elijan")
 
 
 def test_11_hacelo_sin_obra_social_pasa_a_particular_y_rebusca(monkeypatch):
